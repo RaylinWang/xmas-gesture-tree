@@ -50,7 +50,8 @@ function sceneBox() {
 
 const canvas = $('#scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-const MAX_PIXEL_RATIO = Math.min(devicePixelRatio, 2);
+// 录屏时 3D 画面只占窗口中间一条，渲染量小：至少按 2 倍清晰度画（普通屏幕上也更细腻）
+const MAX_PIXEL_RATIO = REC ? Math.min(Math.max(devicePixelRatio, 2), 3) : Math.min(devicePixelRatio, 2);
 renderer.setPixelRatio(MAX_PIXEL_RATIO);
 renderer.setSize(innerWidth, innerHeight);
 
@@ -72,7 +73,7 @@ scene.background = (() => {
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, 0.55, 0.1);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, REC ? 0.4 : 0.55, 0.1); // 录屏时光晕范围小一点，不发雾
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -1588,7 +1589,7 @@ async function startCamera() {
   camStatus.textContent = '正在打开摄像头…';
   let stream;
   try {
-    const size = REC ? { width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 640 }, height: { ideal: 480 } }; // 录屏时画面更清楚，16:9 正好铺满上方
+    const size = REC ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 640 }, height: { ideal: 480 } }; // 录屏时要 1080p，16:9 正好铺满上方
     stream = await navigator.mediaDevices.getUserMedia({ video: { ...size, facingMode: 'user' }, audio: false });
   } catch (e) {
     const msg = e && e.name === 'NotAllowedError'
@@ -1698,7 +1699,8 @@ document.body.appendChild(statsEl);
 function watchFrameRate(now, interval) {
   if (document.visibilityState !== 'visible' || interval <= 0 || interval > 200) { slowSince = 0; return; }
   frameMs = frameMs * 0.95 + interval * 0.05;
-  if (frameMs > 22 && pixelRatio > 1 && now - lastQualityChange > 2500) {
+  // 掉帧时自动降清晰度；录屏模式不降，清晰度优先
+  if (!REC && frameMs > 22 && pixelRatio > 1 && now - lastQualityChange > 2500) {
     if (!slowSince) slowSince = now;
     else if (now - slowSince > 1500) {
       pixelRatio = Math.max(1, +(pixelRatio - 0.25).toFixed(2));
@@ -1709,7 +1711,9 @@ function watchFrameRate(now, interval) {
     }
   } else slowSince = 0;
   if (!statsEl.hidden) {
+    const fr = REC && sceneBox().frame;
     statsEl.textContent = `${Math.round(1000 / frameMs)} 帧/秒 · 识别 ${handMs ? handMs.toFixed(0) + ' 毫秒' : '未开启'} · 清晰度 ${pixelRatio}x`
+      + (fr ? ` · 录屏画面 ${Math.round(fr.w * devicePixelRatio)}×${Math.round(fr.h * devicePixelRatio)} 像素 · 摄像头 ${video.videoWidth}×${video.videoHeight}` : '')
       + (handRestartTotal ? ` · 识别重启 ${handRestartTotal} 次` : '')
       + `\n最近问题：${lastProblem || '没有'}`
       + (inputMode === 'camera' ? `\n这一帧：${GESTURE_NAME[raw.g] || raw.g} · 食中无小 ${raw.ext.map((b) => (b ? '直' : '弯')).join('')}`
@@ -2117,7 +2121,7 @@ function frame(now) {
   U.uLit.value = litLevel; U.uDust.value = dustW; U.uTreeW.value = treeW;
   U.uGlobe.value = globeW; U.uHeart.value = heartW; U.uFlash.value = flash;
   U.uGlobeC.value.set(gLx, gCy, gLz);
-  bloom.strength = Math.max(0.2, 0.8 - 0.2 * globeW + bloomPulse);
+  bloom.strength = Math.max(0.2, (REC ? 0.62 : 0.8) - 0.2 * globeW + bloomPulse); // 录屏时泛光收一点，画面更通透
   // 树顶星：点亮后有光晕和慢慢转的光芒，刚点亮那一下最亮
   const starVis = treeW * starOn;
   starGlow.material.opacity = starVis * 0.85 * (0.85 + 0.15 * Math.sin(t * 2.2)) + starFlash * treeW * 0.6;
