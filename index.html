@@ -364,9 +364,10 @@
   }
 </style>
 <script type="importmap">
-{ "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+{ "imports": { "three": "https://registry.npmmirror.com/three/0.160.0/files/build/three.module.js", "three/addons/": "https://registry.npmmirror.com/three/0.160.0/files/examples/jsm/" } }
 </script>
-<script src="./vendor/mediapipe-hands/hands.js"></script>
+<!-- 3D 库和手势模型都从 npmmirror 下载：国内国外都快，GitHub Pages 在国内下载大文件很慢 -->
+<script src="https://registry.npmmirror.com/@mediapipe/hands/0.4.1675469240/files/hands.js" crossorigin="anonymous"></script>
 </head>
 <body>
 <canvas id="scene" aria-label="由光点组成的 3D 圣诞树"></canvas>
@@ -468,6 +469,6 @@
 </div>
 
 <input id="fileInput" type="file" accept="image/*" multiple hidden>
-<script type="module" src="./main.js?v=16"></script>
+<script type="module" src="./main.js?v=17"></script>
 </body>
 </html>

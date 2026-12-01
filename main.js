@@ -1508,7 +1508,7 @@ async function startCamera() {
 }
 let lastHandSend = 0, handMs = 0, handFails = 0, handsGen = 0, handRestarts = [], handRestartTotal = 0;
 
-const MP_RENAMED = new Set(['hands_solution_packed_assets.data', 'hand_landmark_full.tflite', 'hand_landmark_lite.tflite', 'hands.binarypb']);
+const MP_BASE = 'https://registry.npmmirror.com/@mediapipe/hands/0.4.1675469240/files/';
 
 // 新建一个手势识别实例。旧实例直接丢掉：它可能已经卡死，不能等它
 async function createHands() {
@@ -1516,8 +1516,7 @@ async function createHands() {
   const old = handsApi;
   handsApi = null; handsBusy = false; handFails = 0;
   if (old) Promise.resolve().then(() => old.close()).catch(() => {});
-  // 模型文件统一加 .wasm 后缀：claude.ai 发布只收常见网页文件类型
-  const h = new window.Hands({ locateFile: (f) => `./vendor/mediapipe-hands/${MP_RENAMED.has(f) ? f + '.wasm' : f}` });
+  const h = new window.Hands({ locateFile: (f) => MP_BASE + f });
   h.setOptions({ maxNumHands: 1, modelComplexity: isSmall ? 0 : 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
   h.onResults((res) => { if (gen === handsGen) onHandResults(res); });
   await h.initialize();
