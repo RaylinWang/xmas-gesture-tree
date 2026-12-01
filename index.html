@@ -6,6 +6,7 @@
 <title>圣诞手势树</title>
 <script>
   if (location.protocol === 'file:') document.documentElement.classList.add('is-file');
+  if (new URLSearchParams(location.search).has('rec')) document.documentElement.classList.add('rec'); // 录屏模式
 </script>
 <style>
   /* Layout: full-bleed WebGL night scene; HUD pinned to the corners, gesture rail along the bottom edge.
@@ -47,6 +48,16 @@
     cursor: grab;
   }
   #scene.dragging { cursor: grabbing; }
+
+  /* ---------- 录屏模式（?rec）：9:16 画面，上面摄像头、下面圣诞树，不显示文字和按钮 ---------- */
+  html.rec body { background: #000; }
+  html.rec #scene { inset: auto; }
+  html.rec .brand, html.rec .tools, html.rec .rail, html.rec .stage-hint, html.rec .banner, html.rec .toast,
+  html.rec #cursor, html.rec .cam-status, html.rec .cam-zoom, html.rec .panel { display: none !important; }
+  html.rec .cam { position: fixed; right: auto; gap: 0; transition: none; }
+  html.rec .cam .cam-frame { width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; background: #000; cursor: default; }
+  html.rec .cam video { opacity: 1; }
+  html.rec.recording, html.rec.recording * { cursor: none !important; }
 
   /* ---------- corner HUD ---------- */
   .brand {
@@ -489,6 +500,6 @@
 </div>
 
 <input id="fileInput" type="file" accept="image/*" multiple hidden>
-<script type="module" src="./main.js?v=23"></script>
+<script type="module" src="./main.js?v=25"></script>
 </body>
 </html>

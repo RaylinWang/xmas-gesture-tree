@@ -37,6 +37,17 @@ const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.strin
 /* =========================================================
    渲染器与场景
    ========================================================= */
+// 录屏模式（网址加 ?rec）：窗口中间一个 9:16 画面，上面约 3 成是摄像头，下面是圣诞树，不显示文字和按钮
+const REC = document.documentElement.classList.contains('rec');
+const REC_CAM = 0.32; // 摄像头占 9:16 画面高度的比例
+// 3D 画面放在哪、多大：平时铺满窗口；录屏模式是 9:16 画面的下面那部分
+function sceneBox() {
+  if (!REC) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  const fh = Math.min(innerHeight, innerWidth * 16 / 9), fw = fh * 9 / 16;
+  const fx = (innerWidth - fw) / 2, fy = (innerHeight - fh) / 2, camH = Math.round(fh * REC_CAM);
+  return { x: fx, y: fy + camH, w: fw, h: fh - camH, frame: { x: fx, y: fy, w: fw, h: fh, camH } };
+}
+
 const canvas = $('#scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 const MAX_PIXEL_RATIO = Math.min(devicePixelRatio, 2);
@@ -66,8 +77,9 @@ composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
 function baseZ() {
-  const aspect = innerWidth / innerHeight;
-  return aspect < 0.95 ? Math.min(42, 22 * Math.pow(0.95 / aspect, 0.85)) : 22;
+  const box = sceneBox(), aspect = box.w / box.h;
+  const z = aspect < 0.95 ? Math.min(42, 22 * Math.pow(0.95 / aspect, 0.85)) : 22;
+  return REC ? z * 0.86 : z; // 录屏时镜头拉近一点，树占满下面的画面
 }
 function visibleWidthAt(dist) {
   return 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
@@ -1517,12 +1529,13 @@ function drawPreview(lms) {
   if (!lms || !lms.length) return;
   const k = W / Math.max(1, camCanvas.clientWidth); // 窗口大小不同，线条在屏幕上都保持差不多粗
   lms.forEach((lm, n) => {
-    camCtx.lineWidth = 2.2 * k; camCtx.strokeStyle = n ? 'rgba(160,215,255,0.95)' : 'rgba(243,198,107,0.95)';
+    camCtx.lineWidth = (REC ? 3 : 2.2) * k;
+    camCtx.strokeStyle = REC ? 'rgba(255,255,255,0.92)' : n ? 'rgba(160,215,255,0.95)' : 'rgba(243,198,107,0.95)';
     camCtx.beginPath();
     for (const [a, b] of CONNECTIONS) { camCtx.moveTo(lm[a].x * W, lm[a].y * H); camCtx.lineTo(lm[b].x * W, lm[b].y * H); }
     camCtx.stroke();
     camCtx.fillStyle = '#fff';
-    for (const p of lm) { camCtx.beginPath(); camCtx.arc(p.x * W, p.y * H, 2.6 * k, 0, TAU); camCtx.fill(); }
+    for (const p of lm) { camCtx.beginPath(); camCtx.arc(p.x * W, p.y * H, (REC ? 4.2 : 2.6) * k, 0, TAU); camCtx.fill(); }
   });
 }
 
@@ -1571,11 +1584,12 @@ async function startCamera() {
     toast('手势模型没有加载成功，请检查网络后刷新页面。现在先用鼠标玩。', 6000);
     return enterMouseMode();
   }
-  $('#cam').hidden = !settings.cam;
+  $('#cam').hidden = !settings.cam && !REC;
   camStatus.textContent = '正在打开摄像头…';
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' }, audio: false });
+    const size = REC ? { width: { ideal: 1280 }, height: { ideal: 720 } } : { width: { ideal: 640 }, height: { ideal: 480 } }; // 录屏时画面更清楚，16:9 正好铺满上方
+    stream = await navigator.mediaDevices.getUserMedia({ video: { ...size, facingMode: 'user' }, audio: false });
   } catch (e) {
     const msg = e && e.name === 'NotAllowedError'
       ? '没有拿到摄像头权限。点地址栏左侧的图标允许摄像头，再刷新页面。现在先用鼠标玩。'
@@ -1729,7 +1743,8 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   const now = performance.now();
   const dx = e.clientX - pointer.lastX, dy = e.clientY - pointer.lastY;
-  pointer.x = e.clientX / innerWidth; pointer.y = e.clientY / innerHeight;
+  const r = canvas.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / r.width; pointer.y = (e.clientY - r.top) / r.height;
   pointer.inside = true; pointer.lastMove = now;
   if (pointer.down) {
     pointer.moved += Math.abs(dx) + Math.abs(dy);
@@ -1750,7 +1765,8 @@ function endPointer(e) {
   if (pointer.moved < 6) {
     if (stage === 'dust') { formTree(); return; }
     if (stage !== 'lit') return;
-    raycaster.setFromCamera(new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1), camera);
+    const r = canvas.getBoundingClientRect();
+    raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
     const hits = raycaster.intersectObjects(cards.filter((c) => c.mesh.material.opacity > 0.3).map((c) => c.mesh));
     const card = hits.length ? cards.find((c) => c.mesh === hits[0].object) : null;
     if (card && card !== focused) focusCard(card); else releaseCard();
@@ -1829,6 +1845,7 @@ function setCamBig(big) {
 }
 setCamBig(!!settings.camBig);
 camEl.querySelector('.cam-frame').addEventListener('click', () => {
+  if (REC) return;
   settings.camBig = !camEl.classList.contains('is-big'); saveSettings();
   setCamBig(settings.camBig);
 });
@@ -1867,6 +1884,7 @@ function closeIntro() {
   intro.classList.add('leaving');
   setTimeout(() => { intro.hidden = true; }, 650);
   sound.setOn(true);
+  if (REC) document.documentElement.classList.add('recording');
 }
 $('#btnStartCam').addEventListener('click', () => { closeIntro(); startCamera(); refreshStageHint(); });
 // 画面出错自动刷新后，直接回到刚才的玩法
@@ -1895,8 +1913,13 @@ const gOut = [0, 0, 0];
 let repelStrength = 0;
 
 function resize() {
-  const w = innerWidth, h = innerHeight;
+  const box = sceneBox(), w = Math.round(box.w), h = Math.round(box.h);
   if (!w || !h) return; // 窗口还没布局好时跳过，避免零尺寸画布
+  if (REC) {
+    canvas.style.left = box.x + 'px'; canvas.style.top = box.y + 'px';
+    const f = box.frame;
+    Object.assign($('#cam').style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.camH + 'px' });
+  }
   renderer.setSize(w, h);
   composer.setSize(w, h);
   camera.aspect = w / h;
