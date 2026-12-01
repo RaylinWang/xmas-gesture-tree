@@ -259,6 +259,7 @@
   #cursor[data-g="thumb"] { width: 18px; height: 18px; margin: -9px 0 0 -9px; background: var(--gold); }
   #cursor[data-g="point"] { width: 12px; height: 12px; margin: -6px 0 0 -6px; background: #fff; border-color: #fff; }
   #cursor[data-g="victory"] { border-style: dashed; }
+  #cursor[data-g="six"] { border-color: var(--gold); box-shadow: 0 0 18px var(--gold-glow); }
 
   /* ---------- settings panel ---------- */
   .panel {
@@ -347,11 +348,11 @@
     .tools .btn .lbl { display: none; }
     .cam { width: 116px; top: calc(60px + env(safe-area-inset-top, 0px)); }
     .cam-status { font-size: 11px; }
-    .rail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-    .chip { flex-direction: column; align-items: center; gap: 4px; padding: 7px 4px; text-align: center; }
-    .chip .ico { width: 28px; height: 28px; font-size: 16px; }
+    .rail { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+    .chip { flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px; text-align: center; }
+    .chip .ico { width: 26px; height: 26px; font-size: 15px; }
     .chip b { font-size: 12px; }
-    .chip .act { font-size: 11px; }
+    .chip .act { font-size: 10px; }
     .toast { bottom: calc(250px + env(safe-area-inset-bottom, 0px)); }
     .stage-hint { top: auto; bottom: calc(196px + env(safe-area-inset-bottom, 0px)); font-size: 13px; padding: 8px 14px; white-space: normal; }
     .intro-card { padding: 26px 20px 22px; }
@@ -425,6 +426,7 @@
   <button class="chip" type="button" data-g="victory"><span class="ico" aria-hidden="true">✌️</span><span><b>比耶</b><span class="act" data-cam="变成心形" data-mouse="按 3 · 心形">变成心形</span></span></button>
   <button class="chip" type="button" data-g="ok"><span class="ico" aria-hidden="true">👌</span><span><b>OK</b><span class="act" data-cam="水晶球 · 晃手下雪" data-mouse="按 4 · 水晶球">水晶球 · 晃手下雪</span></span></button>
   <button class="chip" type="button" data-g="thumb"><span class="ico" aria-hidden="true">👍</span><span><b>点赞</b><span class="act" data-cam="抽出一张照片" data-mouse="按 5 · 抽照片">抽出一张照片</span></span></button>
+  <button class="chip" type="button" data-g="six"><span class="ico" aria-hidden="true">🤙</span><span><b>比六</b><span class="act" data-cam="放烟花" data-mouse="按 6 · 放烟花">放烟花</span></span></button>
 </nav>
 
 <div class="banner" id="banner" aria-live="polite"><div class="eyebrow" id="bannerEyebrow"></div><div class="big" id="bannerBig"></div></div>
@@ -443,6 +445,7 @@
       <li><span aria-hidden="true">✌️</span>比耶，变成心形</li>
       <li><span aria-hidden="true">👌</span>比 OK，变水晶球</li>
       <li><span aria-hidden="true">👍</span>点赞，抽一张照片</li>
+      <li><span aria-hidden="true">🤙</span>比六，放烟花</li>
     </ul>
     <div class="intro-photos">
       <button class="btn" id="btnIntroPhotos" type="button">
@@ -469,6 +472,6 @@
 </div>
 
 <input id="fileInput" type="file" accept="image/*" multiple hidden>
-<script type="module" src="./main.js?v=17"></script>
+<script type="module" src="./main.js?v=21"></script>
 </body>
 </html>

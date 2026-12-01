@@ -661,8 +661,13 @@ const fx = (() => {
     active = 2;
   }
   const meteors = [];
+  const rockets = [];
   return {
     mat,
+    // 烟花弹：从 from 拖着火星升到 to，到了就调 onBoom 炸开
+    rocket(from, to, dur, onBoom) {
+      rockets.push({ from: from.clone(), to: to.clone(), dur, t: 0, cur: new THREE.Vector3(), onBoom });
+    },
     burst(at, shape, scale = 1, count = 0, palette = '') {
       const n = count || (isSmall ? 260 : 440), pal = FW_PALETTES[palette || shape] || FW_PALETTES.peony;
       const rot = (rand() - 0.5) * 0.5, cr = Math.cos(rot), sr = Math.sin(rot), spd = 5.4 * scale;
@@ -692,6 +697,17 @@ const fx = (() => {
         }
         spawn(k.cur.x, k.cur.y, k.cur.z, 0, 0, 0, 0.06, 2.4, '#ffffff', 0, 0);
         if (k.t > k.dur) meteors.splice(m, 1);
+      }
+      for (let r = rockets.length - 1; r >= 0; r--) {
+        const k = rockets[r];
+        k.t += dt;
+        const u = Math.min(1, k.t / k.dur), e = 1 - (1 - u) * (1 - u); // 先快后慢，像真的往上冲
+        k.cur.lerpVectors(k.from, k.to, e);
+        for (let s2 = 0; s2 < 2; s2++) {
+          spawn(k.cur.x + gauss() * 0.04, k.cur.y, k.cur.z + gauss() * 0.04, gauss() * 0.25, -0.6 - rand() * 0.6, gauss() * 0.25, 0.45 + rand() * 0.3, 1.1, '#ffd98a', 1.2, 1.5);
+        }
+        spawn(k.cur.x, k.cur.y, k.cur.z, 0, 0, 0, 0.05, 2.2, '#fff6dc', 0, 0);
+        if (u >= 1) { rockets.splice(r, 1); k.onBoom(k.to); }
       }
       if (!active) return; // 全部熄灭后就不用再更新了
       let alive = 0;
@@ -1307,7 +1323,7 @@ function toast(msg, ms = 3200) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
 }
 
-// 六个手势：四个切换形态，食指画星光，点赞抽照片
+// 七个手势：四个切换形态，食指画星光，点赞抽照片，比六放烟花
 const MODE_OF_GESTURE = { fist: 'tree', open: 'scatter', victory: 'heart', ok: 'globe' };
 const STAGE_OPEN = { dust: ['fist', 'point'], dark: ['point'], lighting: ['point'] }; // 开场时能用的手势
 function updateChips() {
@@ -1323,6 +1339,36 @@ function setChipLabels() {
   document.querySelectorAll('.act[data-cam]').forEach((el) => {
     el.textContent = inputMode === 'mouse' ? el.dataset.mouse : el.dataset.cam;
   });
+}
+
+/* ---------- 烟花：比六时一直放，按 6 或点按钮放一轮 ---------- */
+const FW_SHOW = ['peony', 'ring', 'star', 'snowflake', 'peony', 'bell', 'tree'];
+let fwIdx = 0, nextFirework = Infinity;
+const fwFrom = new THREE.Vector3(), fwTo = new THREE.Vector3();
+// nx：手在屏幕上从左到右 0~1。烟花在手那一侧的夜空里升空，避开中间的树和星星
+function launchFirework(nx) {
+  const side = nx < 0.5 ? -1 : 1;
+  const x = 0.5 + side * (0.18 + rand() * 0.18);
+  screenToWorld(x + (rand() - 0.5) * 0.05, 1.02, fwFrom, -6);
+  screenToWorld(x, 0.22 + rand() * 0.16, fwTo, -6);
+  const shape = FW_SHOW[fwIdx++ % FW_SHOW.length];
+  fx.rocket(fwFrom, fwTo, 0.85 + rand() * 0.3, (at) => {
+    fx.burst(at, shape, 0.9 + rand() * 0.35);
+    flash = Math.max(flash, 0.18); bloomPulse = Math.max(bloomPulse, 0.45); shakeAmp = Math.max(shakeAmp, 0.08);
+    sound.play('boom');
+  });
+  sound.play('launch');
+}
+function startFireworks(x) {
+  if (stage !== 'lit') { hintStage(); return false; }
+  showBanner(inputMode === 'camera' ? '🤙 比六' : '按 6', '放烟花');
+  launchFirework(x);
+  return true;
+}
+function fireworksVolley() {
+  if (!startFireworks(0.2)) return;
+  setTimeout(() => launchFirework(0.8), 280);
+  setTimeout(() => launchFirework(rand()), 560);
 }
 
 /* ---------- 抽照片 ---------- */
@@ -1363,7 +1409,7 @@ let handsApi = null, handsBusy = false, camState = 'off';
 let VA = 4 / 3;
 
 const CONNECTIONS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 8], [5, 9], [9, 10], [10, 11], [11, 12], [9, 13], [13, 14], [14, 15], [15, 16], [13, 17], [17, 18], [18, 19], [19, 20], [0, 17]];
-const GESTURE_NAME = { fist: '握拳', open: '张开手掌', point: '伸出食指', victory: '比耶', ok: 'OK', thumb: '点赞', unknown: '看到手了', idle: '看到手了', none: '把手举到镜头前' };
+const GESTURE_NAME = { fist: '握拳', open: '张开手掌', point: '伸出食指', victory: '比耶', ok: 'OK', thumb: '点赞', six: '比六', unknown: '看到手了', idle: '看到手了', none: '把手举到镜头前' };
 
 const mapX = (x) => clamp((1 - x - 0.12) / 0.76, 0, 1);
 const mapY = (y) => clamp((y - 0.1) / 0.72, 0, 1);
@@ -1387,6 +1433,7 @@ function classify(lm) {
   else if (nExt === 0) g = thumbOut > 0.8 && thumbUp > 0.35 && ldist(lm[0], lm[4]) > ldist(lm[0], lm[3]) ? 'thumb' : 'fist';
   else if (ext[0] && ext[1] && !ext[2] && !ext[3]) g = 'victory';
   else if (ext[0] && !ext[1] && !(ext[2] && ext[3])) g = 'point';
+  else if (ext[3] && !ext[0] && !ext[1] && !ext[2] && thumbOut > 0.55) g = 'six';
   else g = 'unknown';
   Object.assign(raw, { g, ext, okD, thumbOut, thumbUp });
   return g;
@@ -1397,11 +1444,11 @@ let cand = 'none', candCount = 0, releaseCount = 0;
 function feedGesture(g) {
   if (g === cand) candCount++; else { cand = g; candCount = 1; }
   const cur = hand.gesture;
-  if ((cur === 'point' || cur === 'thumb') && g !== cur) {
+  if ((cur === 'point' || cur === 'thumb' || cur === 'six') && g !== cur) {
     releaseCount++;
     if (releaseCount >= 3) { releaseCount = 0; commitGesture('idle'); }
   } else releaseCount = 0;
-  const need = g === 'point' ? 3 : g === 'thumb' ? 4 : g === 'unknown' ? Infinity : 5;
+  const need = g === 'point' ? 3 : g === 'thumb' || g === 'six' ? 4 : g === 'unknown' ? Infinity : 5;
   if (candCount >= need && hand.gesture !== g) commitGesture(g);
 }
 function commitGesture(g) {
@@ -1410,6 +1457,7 @@ function commitGesture(g) {
   if (prev === 'thumb' && g !== 'thumb') releaseCard(); // 放下点赞，照片放回去
   if (MODE_OF_GESTURE[g]) requestMode(MODE_OF_GESTURE[g]);
   if (g === 'thumb') grabNextPhoto();
+  if (g === 'six' && startFireworks(hand.sx)) nextFirework = performance.now() / 1000 + 0.6;
   cursorEl.dataset.g = g;
   camStatus.textContent = GESTURE_NAME[g] || '看到手了';
   camStatus.classList.toggle('live', g !== 'none');
@@ -1472,7 +1520,7 @@ async function startCamera() {
     return enterMouseMode();
   }
   if (typeof window.Hands !== 'function') {
-    toast('手势模型没有加载成功，请确认是用「启动圣诞树.command」打开的。现在先用鼠标玩。', 6000);
+    toast('手势模型没有加载成功，请检查网络后刷新页面。现在先用鼠标玩。', 6000);
     return enterMouseMode();
   }
   $('#cam').hidden = !settings.cam;
@@ -1603,7 +1651,7 @@ function watchFrameRate(now, interval) {
       + (handRestartTotal ? ` · 识别重启 ${handRestartTotal} 次` : '')
       + `\n最近问题：${lastProblem || '没有'}`
       + (inputMode === 'camera' ? `\n这一帧：${GESTURE_NAME[raw.g] || raw.g} · 食中无小 ${raw.ext.map((b) => (b ? '直' : '弯')).join('')}`
-        + ` · 拇指尖到食指尖 ${raw.okD.toFixed(2)}（OK 要小于 0.35） · 拇指伸出 ${raw.thumbOut.toFixed(2)}（点赞要大于 0.8） · 拇指朝上 ${raw.thumbUp.toFixed(2)}（点赞要大于 0.35）` : '');
+        + ` · 拇指尖到食指尖 ${raw.okD.toFixed(2)}（OK 要小于 0.35） · 拇指伸出 ${raw.thumbOut.toFixed(2)}（点赞要大于 0.8） · 拇指朝上 ${raw.thumbUp.toFixed(2)}（点赞要大于 0.35，比六要大于 0.55）` : '');
   }
 }
 
@@ -1673,6 +1721,7 @@ document.querySelectorAll('button.chip').forEach((el) => {
     const g = el.dataset.g;
     if (MODE_OF_GESTURE[g]) { if (stage === 'lit') releaseCard(); requestMode(MODE_OF_GESTURE[g]); }
     else if (g === 'thumb') { if (focused && stage === 'lit') releaseCard(); else grabNextPhoto(); }
+    else if (g === 'six') fireworksVolley();
     else if (g === 'point') toast(inputMode === 'camera' ? '对着摄像头竖起食指，指尖朝上，在空中慢慢画，指尖会拖出一串星光。' : '直接移动鼠标就能画出星光。', 5000);
   });
 });
@@ -1690,6 +1739,7 @@ addEventListener('keydown', (e) => {
   const KEY_MODE = { 1: 'tree', 2: 'scatter', 3: 'heart', 4: 'globe' };
   if (KEY_MODE[k]) { if (stage === 'lit') releaseCard(); requestMode(KEY_MODE[k]); }
   else if (k === '5') { if (focused && stage === 'lit') releaseCard(); else grabNextPhoto(); }
+  else if (k === '6') fireworksVolley();
   else if (k === 'r') restartOpening();
   else if (k === ' ') {
     e.preventDefault();
@@ -1891,6 +1941,7 @@ function frame(now) {
   rings.update(dt);
   fx.update(dt, t);
   if (stage === 'lit' && !reduceMotion && t > nextMeteor) { fx.meteor(); nextMeteor = t + 5 + rand() * 6; }
+  if (stage === 'lit' && handOn && hand.gesture === 'six' && t > nextFirework) { launchFirework(hand.sx); nextFirework = t + 0.6 + rand() * 0.25; }
 
   // ---- 水晶球：比着 OK 时跟着手轻轻挪；晃手，球里的雪就飞起来 ----
   const handSpeed = handOn ? Math.hypot(hand.sx - lastHX, hand.sy - lastHY) / Math.max(dt, 1e-3) : 0;
