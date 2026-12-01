@@ -1468,13 +1468,14 @@ function drawPreview(lms) {
   const W = camCanvas.width, H = camCanvas.height;
   camCtx.clearRect(0, 0, W, H);
   if (!lms || !lms.length) return;
+  const k = W / Math.max(1, camCanvas.clientWidth); // 窗口大小不同，线条在屏幕上都保持差不多粗
   lms.forEach((lm, n) => {
-    camCtx.lineWidth = 2.5; camCtx.strokeStyle = n ? 'rgba(160,215,255,0.95)' : 'rgba(243,198,107,0.95)';
+    camCtx.lineWidth = 2.2 * k; camCtx.strokeStyle = n ? 'rgba(160,215,255,0.95)' : 'rgba(243,198,107,0.95)';
     camCtx.beginPath();
     for (const [a, b] of CONNECTIONS) { camCtx.moveTo(lm[a].x * W, lm[a].y * H); camCtx.lineTo(lm[b].x * W, lm[b].y * H); }
     camCtx.stroke();
     camCtx.fillStyle = '#fff';
-    for (const p of lm) { camCtx.beginPath(); camCtx.arc(p.x * W, p.y * H, 3, 0, TAU); camCtx.fill(); }
+    for (const p of lm) { camCtx.beginPath(); camCtx.arc(p.x * W, p.y * H, 2.6 * k, 0, TAU); camCtx.fill(); }
   });
 }
 
@@ -1539,7 +1540,7 @@ async function startCamera() {
   video.srcObject = stream;
   await video.play().catch(() => {});
   VA = (video.videoWidth || 640) / (video.videoHeight || 480);
-  camCanvas.width = 320; camCanvas.height = Math.round(320 / VA);
+  camCanvas.width = 640; camCanvas.height = Math.round(640 / VA); // 放大窗口后骨架也清楚
   camStatus.textContent = '正在加载手势模型…';
   camState = 'loading';
   try {
@@ -1769,6 +1770,21 @@ $('#btnSettings').addEventListener('click', () => {
   $('#btnSettings').setAttribute('aria-expanded', String(!p.hidden));
 });
 $('#btnHideHud').addEventListener('click', toggleHud);
+
+// 手势窗口：点一下放大，再点一下缩小，下次打开记得上次的大小
+const camEl = $('#cam'), camZoom = $('#camZoom');
+const ZOOM_IN_PATH = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7', ZOOM_OUT_PATH = 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7';
+function setCamBig(big) {
+  camEl.classList.toggle('is-big', big);
+  const label = big ? '缩小手势窗口' : '放大手势窗口';
+  camZoom.setAttribute('aria-label', label); camZoom.title = label;
+  camZoom.querySelector('path').setAttribute('d', big ? ZOOM_OUT_PATH : ZOOM_IN_PATH);
+}
+setCamBig(!!settings.camBig);
+camEl.querySelector('.cam-frame').addEventListener('click', () => {
+  settings.camBig = !camEl.classList.contains('is-big'); saveSettings();
+  setCamBig(settings.camBig);
+});
 
 const optSnow = $('#optSnow'), optCam = $('#optCam');
 optSnow.checked = settings.snow; optCam.checked = settings.cam;
