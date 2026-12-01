@@ -568,7 +568,7 @@ const rings = (() => {
 })();
 
 /* ---------- 烟花与流星 ---------- */
-const FW_COUNT = isSmall ? 2600 : 4600;
+const FW_COUNT = isSmall ? 5200 : 12000; // 压轴时同时开很多朵，粒子池要够大
 // 烟花炸开的形状（单位大小的轮廓）
 const SHAPE_POLYS = {
   star: STAR_POLY.map(([x, y]) => [x / 0.8, y / 0.8]),
@@ -619,6 +619,11 @@ const FW_PALETTES = {
   peony: ['#ff2d48', '#19d66c', '#ffc23d', '#ffffff'],
   ring: ['#ff2d48', '#ff8a9a', '#ffd0d6'],
   glass: ['#cfe8ff', '#ffffff', '#a8d8ff'],
+  willow: ['#ffd27a', '#ffb347', '#fff0c0'],
+  gold: ['#ffe7a0', '#ffffff', '#ffc23d'],
+  violet: ['#b98cff', '#6fb8ff', '#ffffff'],
+  ruby: ['#ff2d48', '#ffc23d', '#fff0b0'],
+  jade: ['#19d66c', '#9fffd0', '#ffffff'],
 };
 const fx = (() => {
   const N = FW_COUNT;
@@ -668,14 +673,17 @@ const fx = (() => {
     rocket(from, to, dur, onBoom) {
       rockets.push({ from: from.clone(), to: to.clone(), dur, t: 0, cur: new THREE.Vector3(), onBoom });
     },
-    burst(at, shape, scale = 1, count = 0, palette = '') {
+    // style 'willow'：金色垂柳，飞得慢、落得久，像一大片金雨往下垂
+    burst(at, shape, scale = 1, count = 0, palette = '', style = '') {
+      const willow = style === 'willow';
       const n = count || (isSmall ? 260 : 440), pal = FW_PALETTES[palette || shape] || FW_PALETTES.peony;
-      const rot = (rand() - 0.5) * 0.5, cr = Math.cos(rot), sr = Math.sin(rot), spd = 5.4 * scale;
+      const rot = (rand() - 0.5) * 0.5, cr = Math.cos(rot), sr = Math.sin(rot), spd = (willow ? 4.4 : 5.4) * scale;
       for (let k = 0; k < n; k++) {
         burstPoint(shape, tmp);
         const x = tmp[0] * cr - tmp[1] * sr, y = tmp[0] * sr + tmp[1] * cr, j = 0.96 + rand() * 0.08, glitter = rand() < 0.12;
         spawn(at.x, at.y, at.z, x * spd * j + gauss() * 0.12, y * spd * j + gauss() * 0.12, tmp[2] * spd * j + gauss() * 0.25,
-          1.5 + rand() * 0.9, glitter ? 1.2 : 1.7 + rand(), glitter ? '#ffffff' : pal[(rand() * pal.length) | 0], 1.1, 1.5);
+          willow ? 2.8 + rand() * 1.4 : 1.6 + rand() * 1.0, glitter ? 1.2 : (willow ? 1.3 : 1.8) + rand(),
+          glitter ? '#ffffff' : pal[(rand() * pal.length) | 0], willow ? 2.0 : 1.1, willow ? 1.0 : 1.5);
       }
     },
     meteor() {
@@ -1099,7 +1107,7 @@ const sound = {
     } else if ((!this.on || !this.wantMusic) && this.timer) { clearInterval(this.timer); this.timer = 0; }
   },
   noiseHit(t, dur, vol, type, f0, f1, q = 1) {
-    const ctx = this.ctx, src = ctx.createBufferSource(); src.buffer = this.noise;
+    const ctx = this.ctx, src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true; // 噪声只有 1 秒，长音要循环
     const f = ctx.createBiquadFilter(); f.type = type; f.Q.value = q;
     f.frequency.setValueAtTime(f0, t);
     if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -1112,6 +1120,12 @@ const sound = {
     o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
     env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(vol, t + 0.03); env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(env); env.connect(this.sfx); o.start(t); o.stop(t + dur + 0.05);
+  },
+  // 烟花炸开时把背景音乐压低一会儿，让爆炸声出来
+  duck(t, dur) {
+    const g = this.music.gain;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
+    g.linearRampToValueAtTime(0.15, t + 0.06); g.linearRampToValueAtTime(0.5, t + dur);
   },
   tick() {
     const beat = 60 / 132;
@@ -1135,10 +1149,20 @@ const sound = {
     if (kind === 'form') { this.noiseHit(t, 1.1, 0.12, 'bandpass', 4000, 300, 0.9); up(['C5', 'G5', 'C6'], 0.12, 2.2, 0.07, t + 0.5); return; }
     if (kind === 'light') { const sc = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6']; this.bell(NOTE[sc[Math.min(arg, 9)]], t, 1.6, 0.1, this.sfx); return; }
     if (kind === 'ignite') { up(['C6', 'E6', 'G6', 'C7', 'E7'], 0.05, 2.6, 0.11); this.noiseHit(t, 1.4, 0.06, 'highpass', 6000, 0, 0.7); return; }
-    if (kind === 'launch') { this.sweep(t, 700, 1900, 0.8, 0.035); this.noiseHit(t, 0.8, 0.05, 'highpass', 3000, 0, 0.5); return; }
-    if (kind === 'boom') {
-      this.sweep(t, 110, 38, 0.6, 0.5); this.noiseHit(t, 0.9, 0.35, 'lowpass', 1400, 120, 0.7);
-      for (let k = 0; k < 14; k++) this.noiseHit(t + 0.35 + rand() * 0.9, 0.04, 0.05 + rand() * 0.05, 'highpass', 4000, 0, 0.5);
+    if (kind === 'launch') { // arg：升空要多久
+      const d = arg || 1;
+      this.sweep(t, 520, 2400, d, 0.07, 'triangle');              // 往上蹿的哨声
+      this.noiseHit(t, d, 0.14, 'bandpass', 900, 4200, 0.9);      // 尾焰的呼呼声
+      return;
+    }
+    if (kind === 'boom') { // arg：力度，1 是普通，大金柳收尾更响
+      const v = Math.min(1.3, arg || 1);
+      this.duck(t, 1.8);
+      this.sweep(t, 170, 30, 1.0, 0.95 * v);                       // 低沉的「咚」
+      this.noiseHit(t, 1.8, 0.7 * v, 'lowpass', 2400, 80, 0.8);    // 炸开的「轰」，慢慢散去
+      this.noiseHit(t, 0.18, 0.45 * v, 'highpass', 2000, 0, 0.7);  // 爆点的「啪」
+      const pops = Math.round(26 * v);
+      for (let k = 0; k < pops; k++) this.noiseHit(t + 0.35 + rand() * 1.5, 0.025 + rand() * 0.03, 0.12 + rand() * 0.14, 'highpass', 3000 + rand() * 3500, 0, 0.6); // 噼里啪啦
       return;
     }
     if (kind === 'heart') {
@@ -1341,34 +1365,57 @@ function setChipLabels() {
   });
 }
 
-/* ---------- 烟花：比六时一直放，按 6 或点按钮放一轮 ---------- */
-const FW_SHOW = ['peony', 'ring', 'star', 'snowflake', 'peony', 'bell', 'tree'];
-let fwIdx = 0, nextFirework = Infinity;
+/* ---------- 烟花：比六时一直放，越放越密；按 6 或点按钮放一整轮 ---------- */
+const FW_SHOW = ['peony', 'willow', 'ring', 'star', 'peony', 'snowflake', 'willow', 'bell', 'peony', 'tree'];
+const FW_PEONY_PALS = ['peony', 'violet', 'ruby', 'jade'];
+let fwIdx = 0, nextFirework = Infinity, fwSince = 0, fwSide = 1;
 const fwFrom = new THREE.Vector3(), fwTo = new THREE.Vector3();
-// nx：手在屏幕上从左到右 0~1。烟花在手那一侧的夜空里升空，避开中间的树和星星
-function launchFirework(nx) {
-  const side = nx < 0.5 ? -1 : 1;
-  const x = 0.5 + side * (0.18 + rand() * 0.18);
-  screenToWorld(x + (rand() - 0.5) * 0.05, 1.02, fwFrom, -6);
-  screenToWorld(x, 0.22 + rand() * 0.16, fwTo, -6);
-  const shape = FW_SHOW[fwIdx++ % FW_SHOW.length];
-  fx.rocket(fwFrom, fwTo, 0.85 + rand() * 0.3, (at) => {
-    fx.burst(at, shape, 0.9 + rand() * 0.35);
-    flash = Math.max(flash, 0.18); bloomPulse = Math.max(bloomPulse, 0.45); shakeAmp = Math.max(shakeAmp, 0.08);
-    sound.play('boom');
-  });
-  sound.play('launch');
+// 一朵烟花炸开：外圈一大朵，里面再开一层不同颜色的花心
+function fireworkBurst(kind, at, power) {
+  const sc = (isSmall ? 1.0 : 1.25) * (0.9 + rand() * 0.3) * power, n = isSmall ? 380 : 650;
+  const pal = FW_PEONY_PALS[(rand() * FW_PEONY_PALS.length) | 0];
+  if (kind === 'willow') fx.burst(at, 'peony', sc, Math.round(n * 1.1), 'willow', 'willow');
+  else if (kind === 'peony') { fx.burst(at, 'peony', sc, n, pal); fx.burst(at, 'peony', sc * 0.45, Math.round(n * 0.35), 'gold'); }
+  else if (kind === 'ring') { fx.burst(at, 'ring', sc * 1.1, Math.round(n * 0.7)); fx.burst(at, 'peony', sc * 0.4, Math.round(n * 0.3), 'snowflake'); }
+  else { fx.burst(at, kind, sc, n); fx.burst(at, 'peony', sc * 0.35, Math.round(n * 0.25), 'gold'); }
+  flash = Math.max(flash, 0.2 * power); bloomPulse = Math.max(bloomPulse, 0.55 * power); shakeAmp = Math.max(shakeAmp, 0.14 * power);
+  sound.play('boom', power);
 }
-function startFireworks(x) {
+// side：-1 左边、1 右边。烟花在那一侧的夜空升空，避开中间的树和星星
+function launchFirework(side, kind = '', power = 1) {
+  if (stage !== 'lit') return;
+  const x = 0.5 + side * (0.17 + rand() * 0.2);
+  screenToWorld(x + (rand() - 0.5) * 0.05, 1.02, fwFrom, -6);
+  screenToWorld(x, 0.18 + rand() * 0.18, fwTo, -6);
+  const k = kind || FW_SHOW[fwIdx++ % FW_SHOW.length], dur = 0.9 + rand() * 0.3;
+  fx.rocket(fwFrom, fwTo, dur, (at) => fireworkBurst(k, at, power));
+  sound.play('launch', dur);
+}
+const sideOf = (nx) => (nx < 0.5 ? -1 : 1);
+// 比六：先两边齐放三发开场；比着不放手就一直放，3 秒后进入两边同时升空的压轴
+function startFireworks(nx) {
   if (stage !== 'lit') { hintStage(); return false; }
   showBanner(inputMode === 'camera' ? '🤙 比六' : '按 6', '放烟花');
-  launchFirework(x);
+  const side = sideOf(nx);
+  launchFirework(side);
+  setTimeout(() => launchFirework(-side), 180);
+  setTimeout(() => launchFirework(side), 360);
+  fwSince = performance.now() / 1000; fwSide = -side;
   return true;
 }
+// 比着比六时每次该放下一发就调这里，返回下一发的时间
+function holdFireworks(t, nx) {
+  const finale = t - fwSince > 3;
+  launchFirework(fwSide, finale && rand() < 0.35 ? 'willow' : '');
+  if (finale && rand() < 0.5) launchFirework(-fwSide);
+  fwSide = rand() < 0.65 ? -fwSide : sideOf(nx);
+  return t + (finale ? 0.45 + rand() * 0.15 : 0.8 + rand() * 0.2);
+}
+// 按 6 或点按钮：一整轮，最后两边各一朵大金柳收尾
 function fireworksVolley() {
-  if (!startFireworks(0.2)) return;
-  setTimeout(() => launchFirework(0.8), 280);
-  setTimeout(() => launchFirework(rand()), 560);
+  if (!startFireworks(rand())) return;
+  [[-1, 700], [1, 1000], [-1, 1300], [1, 1500]].forEach(([sd, ms]) => setTimeout(() => launchFirework(sd), ms));
+  setTimeout(() => { launchFirework(-1, 'willow', 1.25); launchFirework(1, 'willow', 1.25); }, 2100);
 }
 
 /* ---------- 抽照片 ---------- */
@@ -1457,7 +1504,7 @@ function commitGesture(g) {
   if (prev === 'thumb' && g !== 'thumb') releaseCard(); // 放下点赞，照片放回去
   if (MODE_OF_GESTURE[g]) requestMode(MODE_OF_GESTURE[g]);
   if (g === 'thumb') grabNextPhoto();
-  if (g === 'six' && startFireworks(hand.sx)) nextFirework = performance.now() / 1000 + 0.6;
+  if (g === 'six' && startFireworks(hand.sx)) nextFirework = performance.now() / 1000 + 0.9;
   cursorEl.dataset.g = g;
   camStatus.textContent = GESTURE_NAME[g] || '看到手了';
   camStatus.classList.toggle('live', g !== 'none');
@@ -1957,7 +2004,7 @@ function frame(now) {
   rings.update(dt);
   fx.update(dt, t);
   if (stage === 'lit' && !reduceMotion && t > nextMeteor) { fx.meteor(); nextMeteor = t + 5 + rand() * 6; }
-  if (stage === 'lit' && handOn && hand.gesture === 'six' && t > nextFirework) { launchFirework(hand.sx); nextFirework = t + 0.6 + rand() * 0.25; }
+  if (stage === 'lit' && handOn && hand.gesture === 'six' && t > nextFirework) nextFirework = holdFireworks(t, hand.sx);
 
   // ---- 水晶球：比着 OK 时跟着手轻轻挪；晃手，球里的雪就飞起来 ----
   const handSpeed = handOn ? Math.hypot(hand.sx - lastHX, hand.sy - lastHY) / Math.max(dt, 1e-3) : 0;
