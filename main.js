@@ -1067,22 +1067,12 @@ function updatePhotoNotes() {
 }
 
 /* =========================================================
-   声音：音乐盒《Jingle Bells》（公有领域）+ 音效
+   声音：只有手势和动效的音效，没有背景音乐
    ========================================================= */
 const NOTE = { A6: 1760, E7: 2637.02, C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, G2: 98, C3: 130.81, D3: 146.83, F3: 174.61, G3: 196, C6: 1046.5, E6: 1318.5, G6: 1568, C7: 2093, A5: 880, D6: 1174.7 };
-const M_A = [['E5', 1], ['E5', 1], ['E5', 2], ['E5', 1], ['E5', 1], ['E5', 2], ['E5', 1], ['G5', 1], ['C5', 1.5], ['D5', 0.5], ['E5', 4]];
-const MELODY = [
-  ...M_A,
-  ['F5', 1], ['F5', 1], ['F5', 1.5], ['F5', 0.5], ['F5', 1], ['E5', 1], ['E5', 1], ['E5', 0.5], ['E5', 0.5],
-  ['E5', 1], ['D5', 1], ['D5', 1], ['E5', 1], ['D5', 2], ['G5', 2],
-  ...M_A,
-  ['F5', 1], ['F5', 1], ['F5', 1.5], ['F5', 0.5], ['F5', 1], ['E5', 1], ['E5', 1], ['E5', 0.5], ['E5', 0.5],
-  ['G5', 1], ['G5', 1], ['F5', 1], ['D5', 1], ['C5', 4],
-];
-const BASS = ['C3', 'C3', 'C3', 'C3', 'F3', 'C3', 'D3', 'G2', 'C3', 'C3', 'C3', 'C3', 'F3', 'C3', 'G2', 'C3'];
 
 const sound = {
-  ctx: null, on: false, wantMusic: false, timer: 0, idx: 0, beatPos: 0, next: 0,
+  ctx: null, on: false,
   init() {
     if (this.ctx) return true;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -1096,7 +1086,6 @@ const sound = {
     const fb = ctx.createGain(); fb.gain.value = 0.28;
     const wet = ctx.createGain(); wet.gain.value = 0.3;
     bus.connect(delay); delay.connect(fb); fb.connect(delay); delay.connect(wet); wet.connect(master);
-    this.music = ctx.createGain(); this.music.gain.value = 0.5; this.music.connect(bus);
     this.sfx = ctx.createGain(); this.sfx.gain.value = 0.7; this.sfx.connect(bus);
     const len = ctx.sampleRate;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -1119,17 +1108,8 @@ const sound = {
     if (on && !this.init()) return;
     this.on = on;
     if (on) this.ctx.resume();
-    this.syncMusic();
     $('#btnSound').setAttribute('aria-pressed', String(on));
     $('#soundLabel').textContent = on ? '声音开' : '声音关';
-  },
-  // 背景音乐等树点亮以后才开始
-  setMusic(want) { this.wantMusic = want; this.syncMusic(); },
-  syncMusic() {
-    if (this.on && this.wantMusic && !this.timer) {
-      this.idx = 0; this.beatPos = 0; this.next = this.ctx.currentTime + 0.15;
-      this.timer = setInterval(() => this.tick(), 60);
-    } else if ((!this.on || !this.wantMusic) && this.timer) { clearInterval(this.timer); this.timer = 0; }
   },
   noiseHit(t, dur, vol, type, f0, f1, q = 1) {
     const ctx = this.ctx, src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true; // 噪声只有 1 秒，长音要循环
@@ -1152,27 +1132,6 @@ const sound = {
     if (!env || !this.ctx) return;
     const t = this.ctx.currentTime;
     env.gain.cancelScheduledValues(t); env.gain.setValueAtTime(Math.max(env.gain.value, 0.0001), t); env.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
-  },
-  // 烟花炸开时把背景音乐压低一会儿，让爆炸声出来
-  duck(t, dur) {
-    const g = this.music.gain;
-    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(0.15, t + 0.06); g.linearRampToValueAtTime(0.5, t + dur);
-  },
-  tick() {
-    const beat = 60 / 132;
-    if (this.next < this.ctx.currentTime - 0.1) this.next = this.ctx.currentTime + 0.05;
-    while (this.next < this.ctx.currentTime + 0.4) {
-      const [n, len] = MELODY[this.idx];
-      this.bell(NOTE[n], this.next, Math.max(0.7, len * beat * 1.7), 0.2, this.music);
-      for (let b = Math.ceil(this.beatPos); b < this.beatPos + len; b++) {
-        if (b % 2 !== 0) continue;
-        const root = NOTE[BASS[Math.floor(b / 4) % 16]];
-        this.bell(b % 4 === 0 ? root : root * 1.5, this.next + (b - this.beatPos) * beat, beat * 2.2, 0.11, this.music);
-      }
-      this.next += len * beat; this.beatPos += len; this.idx++;
-      if (this.idx >= MELODY.length) { this.idx = 0; this.beatPos = 0; }
-    }
   },
   play(kind, arg = 0) {
     if (!this.on || !this.ctx) return;
@@ -1204,7 +1163,6 @@ const sound = {
     }
     if (kind === 'boom') { // arg：力度，1 是普通，大金柳收尾更响
       const v = Math.min(1.3, arg || 1);
-      this.duck(t, 1.8);
       this.sweep(t, 170, 30, 1.0, 0.95 * v);                       // 低沉的「咚」
       this.noiseHit(t, 1.8, 0.7 * v, 'lowpass', 2400, 80, 0.8);    // 炸开的「轰」，慢慢散去
       this.noiseHit(t, 0.18, 0.45 * v, 'highpass', 2000, 0, 0.7);  // 爆点的「啪」
@@ -1375,7 +1333,6 @@ function igniteStar() {
   rings.spawn(tmpV.set(0, STAR_Y, 0), '#ffd98a', 9, 1.3);
   rings.spawn(tmpV.set(0, STAR_Y, 0), '#ffffff', 5, 0.9);
   sound.play('ignite');
-  setTimeout(() => { if (stage === 'lit' || stage === 'lighting') sound.setMusic(true); }, 700);
 }
 function finishLighting() {
   stage = 'lit'; litLevel = 1.3;
@@ -1394,7 +1351,6 @@ function restartOpening() {
   releaseCard();
   clearTimeout(releaseTimer); releaseTimer = 0; sound.stopCharge();
   stage = 'dust'; starIgnited = false; litLevel = -0.2; nextMeteor = Infinity;
-  sound.setMusic(false);
   setMode('dust', true);
   sound.play('dust');
   refreshStageHint();
@@ -1405,7 +1361,6 @@ function restartOpening() {
 function skipOpening() {
   stage = 'lit'; litLevel = 1.3; starIgnited = true; dustW = 0; starOn = 1; cardsOn = 1;
   setMode('tree', true);
-  sound.setMusic(true);
   stageHintEl.hidden = true;
   nextMeteor = performance.now() / 1000 + 4;
   updateChips();
