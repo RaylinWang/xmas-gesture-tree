@@ -53,6 +53,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPrefer
 // 录屏时 3D 画面只占窗口中间一条，渲染量小：至少按 2 倍清晰度画（普通屏幕上也更细腻）
 const MAX_PIXEL_RATIO = REC ? Math.min(Math.max(devicePixelRatio, 2), 3) : Math.min(devicePixelRatio, 2);
 renderer.setPixelRatio(MAX_PIXEL_RATIO);
+// 录屏模式用电影级色调映射：星星和树顶这些最亮的地方平滑过渡，不会爆成一片白
+if (REC) { renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.25; }
 renderer.setSize(innerWidth, innerHeight);
 
 const scene = new THREE.Scene();
@@ -64,9 +66,10 @@ scene.background = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 512;
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(256, 340, 10, 256, 300, 380);
-  grd.addColorStop(0, '#17264a');
-  grd.addColorStop(0.5, '#0a1226');
-  grd.addColorStop(1, '#03050c');
+  // 录屏时夜空更暗更平：大面积的暗色渐变被视频压缩后最容易出方块
+  grd.addColorStop(0, REC ? '#0c1428' : '#17264a');
+  grd.addColorStop(0.5, REC ? '#070b17' : '#0a1226');
+  grd.addColorStop(1, REC ? '#020308' : '#03050c');
   g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
@@ -332,9 +335,9 @@ const GLOW_FRAG = /* glsl */`
     float d2 = dot(c, c);
     if (d2 > 0.25) discard;
     // uCrisp = 1（录屏模式）：亮核更小更亮、柔光更窄，一颗颗光点分得清，不会糊成一团雾
-    float core = exp(-d2 * mix(40.0, 90.0, uCrisp));
-    float halo = exp(-d2 * mix(9.0, 26.0, uCrisp)) * mix(0.4, 0.25, uCrisp);
-    gl_FragColor = vec4(vColor * (core * mix(1.5, 2.2, uCrisp) + halo) * vAlpha, 1.0);
+    float core = exp(-d2 * mix(40.0, 65.0, uCrisp));
+    float halo = exp(-d2 * mix(9.0, 20.0, uCrisp)) * mix(0.4, 0.28, uCrisp);
+    gl_FragColor = vec4(vColor * (core * mix(1.5, 1.9, uCrisp) + halo) * vAlpha, 1.0);
   }`;
 
 const pMat = new THREE.ShaderMaterial({
@@ -352,11 +355,13 @@ const pMat = new THREE.ShaderMaterial({
     float isRole(float r) { return 1.0 - step(0.5, abs(aRole - r)); }
     void main() {
       vec3 p = position;
-      p.x += sin(uTime * 0.9 + aSeed * 31.0) * 0.025;
-      p.y += cos(uTime * 0.7 + aSeed * 17.0) * 0.025;
+      // 录屏模式（uCrisp = 1）几乎不抖、不快闪：画面里到处细碎地变，视频一压缩就糊
+      p.x += sin(uTime * 0.9 + aSeed * 31.0) * 0.025 * (1.0 - 0.8 * uCrisp);
+      p.y += cos(uTime * 0.7 + aSeed * 17.0) * 0.025 * (1.0 - 0.8 * uCrisp);
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
-      float tw = 0.72 + 0.28 * sin(uTime * (1.2 + aSeed * 3.5) + aSeed * 60.0);
+      float tw = mix(0.72 + 0.28 * sin(uTime * (1.2 + aSeed * 3.5) + aSeed * 60.0),
+                     0.88 + 0.12 * sin(uTime * (0.35 + aSeed * 0.6) + aSeed * 60.0), uCrisp);
       float depth = -mv.z;
 
       // 点灯：还没亮的部分很暗，正在亮起的那一圈最亮
@@ -960,7 +965,7 @@ function rebuildCards() {
   ].slice(0, Math.max(8, Math.min(14, userPhotos.length)));
   const n = sources.length;
   cards = sources.map((src, j) => {
-    const mat = new THREE.MeshBasicMaterial({ map: makeCardTexture(src.paint, src.caption), transparent: true, opacity: 0, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ map: makeCardTexture(src.paint, src.caption), transparent: true, opacity: 0, side: THREE.DoubleSide, toneMapped: false });
     const mesh = new THREE.Mesh(cardGeo, mat);
     cardScene.add(mesh);
     const h = 0.12 + 0.64 * ((j + 0.5) / n);
@@ -2215,7 +2220,7 @@ function frame(now) {
   starRays.material.rotation = t * 0.12;
   starRays.scale.setScalar(6.5 * (1 + 1.6 * starFlash) * (0.95 + 0.05 * Math.sin(t * 2.6)));
   snow.uniforms.uTime.value = t;
-  snow.uniforms.uOpacity.value = damp(snow.uniforms.uOpacity.value, settings.snow ? 1 : 0, 2, dt);
+  snow.uniforms.uOpacity.value = damp(snow.uniforms.uOpacity.value, settings.snow && !REC ? 1 : 0, 2, dt); // 录屏时不下满屏小雪，避免一片小白点
 
   // ---- 卡片 ----
   const n = cards.length;
