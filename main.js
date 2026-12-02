@@ -67,9 +67,10 @@ scene.background = (() => {
   const g = c.getContext('2d');
   const grd = g.createRadialGradient(256, 340, 10, 256, 300, 380);
   // 录屏时夜空更暗更平：大面积的暗色渐变被视频压缩后最容易出方块
-  grd.addColorStop(0, REC ? '#0c1428' : '#17264a');
-  grd.addColorStop(0.5, REC ? '#070b17' : '#0a1226');
-  grd.addColorStop(1, REC ? '#020308' : '#03050c');
+  // 霓虹要在接近纯黑的夜空里才亮眼
+  grd.addColorStop(0, '#0b0c1a');
+  grd.addColorStop(0.5, '#05060d');
+  grd.addColorStop(1, '#010103');
   g.fillStyle = grd; g.fillRect(0, 0, 512, 512);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
@@ -102,8 +103,13 @@ const treeRadius = (h) => {
   return base * (0.74 + 0.26 * tier);
 };
 
-const PINES = ['#0f6b3a', '#168a4a', '#1fa35a', '#2bbf6e', '#0c5530', '#3fd07f'];
-const ORNAMENTS = ['#ff3b52', '#ff3b52', '#ffc247', '#ffc247', '#7fd0ff', '#ff6fae', '#fff4e0'];
+// 霓虹光绘风：整棵树由发光的灯管线条画成
+const NEON_STRANDS = ['#ffc94d', '#ff2e63', '#2dff8a']; // 金、红、绿三条螺旋灯管
+const NEON_RINGS = ['#ff2e63', '#ffc94d', '#45e0ff', '#ff6fd8', '#2dff8a'];
+const SPIRAL_TURNS = 4.2, BEADS = 140;
+const coneR = (h) => TREE_R * Math.pow(1 - h, 1.05) + 0.05;
+const ORN = []; // 挂在树上的霓虹圆环
+for (let k = 0; k < 22; k++) { const h = 0.08 + 0.78 * ((k + 0.5) / 22); ORN.push({ h, a: k * 2.39996, col: NEON_RINGS[k % NEON_RINGS.length] }); }
 
 const pos = new Float32Array(COUNT * 3);
 const vel = new Float32Array(COUNT * 3);
@@ -115,6 +121,7 @@ const seeds = new Float32Array(COUNT);
 const kSpring = new Float32Array(COUNT), kDamp = new Float32Array(COUNT);
 // 每个粒子在树上的角色：0 针叶 1 灯串 2 彩球 3 树顶星 4 树干 5 地面光环
 const role = new Float32Array(COUNT);
+const strandOf = new Uint8Array(COUNT); // 第几条灯管（爱心里决定内外三条线）
 const hNorm = new Float32Array(COUNT);   // 在树上的高度：0 底 → 1 顶。点灯、成形都从下往上
 const alt = new Float32Array(COUNT);     // 水晶球里当雪花的那部分针叶
 const tDust = new Float32Array(COUNT * 3);
@@ -132,6 +139,12 @@ const STAR_POLY = (() => {
   }
   return pts;
 })();
+// 星星轮廓上的一点（scale 缩放，用来画内外两层）
+function starEdge(scale) {
+  const k = (rand() * 10) | 0, t = rand();
+  const [x1, y1] = STAR_POLY[k], [x2, y2] = STAR_POLY[(k + 1) % 10];
+  return [(x1 + (x2 - x1) * t) * scale, (y1 + (y2 - y1) * t) * scale];
+}
 function inPoly(x, y, poly) {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -139,17 +152,6 @@ function inPoly(x, y, poly) {
     if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
-}
-function starPoint() {
-  if (rand() < 0.6) {
-    const k = (rand() * 10) | 0, t = rand();
-    const [x1, y1] = STAR_POLY[k], [x2, y2] = STAR_POLY[(k + 1) % 10];
-    return [x1 + (x2 - x1) * t, y1 + (y2 - y1) * t];
-  }
-  for (;;) {
-    const x = (rand() * 2 - 1) * 0.8, y = (rand() * 2 - 1) * 0.8;
-    if (inPoly(x, y, STAR_POLY)) return [x, y];
-  }
 }
 
 const tmpColor = new THREE.Color();
@@ -166,40 +168,36 @@ function galaxyTarget(i, t, out) {
 
 for (let i = 0; i < COUNT; i++) {
   const i3 = i * 3, r = rand();
-  let x, y, z, s, c, m;
-  if (r < 0.56) { // 针叶
-    const h = Math.min(0.985, 1 - Math.sqrt(rand()));
-    const R = treeRadius(h) * (0.5 + 0.5 * Math.pow(rand(), 0.3));
-    const a = rand() * TAU;
-    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM + h * TREE_H;
-    const frost = rand() < 0.06;
-    c = frost ? '#d8fff0' : PINES[(rand() * PINES.length) | 0];
-    m = frost ? 0.7 : 0.55 + rand() * 0.9;
-    s = 0.8 + rand() * 0.7;
-  } else if (r < 0.7) { // 两条灯串
-    const h = rand() * 0.96, strand = rand() < 0.5 ? 0 : 1;
-    const a = h * TAU * 5.5 + strand * Math.PI;
-    const R = treeRadius(h) * 1.02 + 0.05;
-    x = Math.cos(a) * R + gauss() * 0.04; z = Math.sin(a) * R + gauss() * 0.04;
-    y = TREE_BOTTOM + h * TREE_H + gauss() * 0.04;
-    c = strand ? '#fff0c8' : '#ffc860'; m = 1.1; s = 1.1 + rand() * 0.5;
-  } else if (r < 0.8) { // 彩球
-    const h = 0.04 + (1 - Math.sqrt(rand())) * 0.86;
-    const a = rand() * TAU, R = treeRadius(h) * (0.9 + rand() * 0.12);
-    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM + h * TREE_H;
-    c = ORNAMENTS[(rand() * ORNAMENTS.length) | 0]; m = 1; s = 2.4 + rand() * 1.6;
-  } else if (r < 0.85) { // 树顶星
-    const p = starPoint();
-    x = p[0]; y = STAR_Y + p[1]; z = (rand() - 0.5) * 0.16;
-    c = rand() < 0.7 ? '#ffe39a' : '#ffffff'; m = 1.3; s = 1.2 + rand() * 0.6;
-  } else if (r < 0.89) { // 树干
-    const a = rand() * TAU, R = Math.sqrt(rand()) * 0.42;
-    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM - rand() * 0.85;
-    c = '#c0722f'; m = 0.45 + rand() * 0.3; s = 0.9;
-  } else { // 地面光环
-    const a = rand() * TAU, R = 1.2 + Math.pow(rand(), 1.6) * 5.5;
-    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM - 0.85 + gauss() * 0.05;
-    c = rand() < 0.75 ? '#ffcf7a' : '#ffffff'; m = (0.35 + rand() * 0.5) * (1 - R / 8); s = 0.6 + rand() * 0.6;
+  let x, y, z, s, c, m, ringK = (rand() * 5) | 0;
+  if (r < 0.56) { // 三条螺旋灯管，一条线连着一条线
+    const strand = (rand() * 3) | 0, h = rand() * 0.95;
+    const a = h * TAU * SPIRAL_TURNS + strand * TAU / 3, R = coneR(h) + gauss() * 0.012;
+    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM + h * TREE_H + gauss() * 0.012;
+    c = NEON_STRANDS[strand]; m = 1 + rand() * 0.25; s = 0.95 + rand() * 0.35;
+    strandOf[i] = strand; ringK = strand;
+  } else if (r < 0.7) { // 白色珠串灯：一颗颗灯珠，夹在灯管之间
+    const b = (rand() * BEADS) | 0, h = ((b + 0.5) / BEADS) * 0.93;
+    const a = h * TAU * SPIRAL_TURNS + TAU / 6, R = coneR(h) * 0.98;
+    x = Math.cos(a) * R + gauss() * 0.03; z = Math.sin(a) * R + gauss() * 0.03; y = TREE_BOTTOM + h * TREE_H + gauss() * 0.03;
+    c = '#eafcff'; m = 1.1; s = 1.1 + rand() * 0.4; ringK = 3;
+  } else if (r < 0.8) { // 霓虹圆环挂饰：环面朝外
+    const o = ORN[(rand() * ORN.length) | 0], R0 = coneR(o.h) * 1.02, ca = Math.cos(o.a), sa = Math.sin(o.a);
+    const t = rand() * TAU, rr = o.h < 0.5 ? 0.27 : 0.21;
+    x = ca * R0 - sa * Math.cos(t) * rr; z = sa * R0 + ca * Math.cos(t) * rr; y = TREE_BOTTOM + o.h * TREE_H + Math.sin(t) * rr;
+    c = o.col; m = 1.15; s = 0.9 + rand() * 0.3; ringK = 4;
+  } else if (r < 0.85) { // 树顶星：内外两层轮廓
+    const p = starEdge(rand() < 0.62 ? 1 : 0.72);
+    x = p[0]; y = STAR_Y + p[1]; z = (rand() - 0.5) * 0.04;
+    c = rand() < 0.75 ? '#ffd76a' : '#ffffff'; m = 1.35; s = 1 + rand() * 0.4;
+  } else if (r < 0.89) { // 树干：上下两圈加四根竖线的琥珀色灯管
+    const u = rand(), R = 0.3;
+    if (u < 0.5) { const a = ((rand() * 4) | 0) * (TAU / 4) + 0.4; x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM - rand() * 0.85; }
+    else { const a = rand() * TAU; x = Math.cos(a) * R; z = Math.sin(a) * R; y = u < 0.75 ? TREE_BOTTOM : TREE_BOTTOM - 0.85; }
+    c = '#ff8a3d'; m = 0.9; s = 0.9;
+  } else { // 地面：两圈冰蓝、紫色的霓虹光环
+    const ring = rand() < 0.55 ? 0 : 1, a = rand() * TAU, R = ring ? 5.4 : 4.6;
+    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM - 0.85 + gauss() * 0.01;
+    c = ring ? '#45e0ff' : '#7a6bff'; m = ring ? 0.75 : 0.6; s = 0.8 + rand() * 0.3;
   }
   tTree[i3] = x; tTree[i3 + 1] = y; tTree[i3 + 2] = z;
   role[i] = r < 0.56 ? 0 : r < 0.7 ? 1 : r < 0.8 ? 2 : r < 0.85 ? 3 : r < 0.89 ? 4 : 5;
@@ -209,12 +207,9 @@ for (let i = 0; i < COUNT; i++) {
   seeds[i] = rand();
   const k = 3 + rand() * 7;
   kSpring[i] = k; kDamp[i] = 2 * Math.sqrt(k) * 0.72;
-
-  if (rand() < 0.1) { sR[i] = Math.abs(gauss()) * 1.4; sA[i] = rand() * TAU; sY[i] = gauss() * 0.35; }
-  else {
-    const rr = 2 + 9 * Math.pow(rand(), 0.9), arm = (rand() * 3) | 0;
-    sR[i] = rr; sA[i] = arm * TAU / 3 + rr * 0.45 + gauss() * 0.28; sY[i] = gauss() * (0.25 + rr * 0.045);
-  }
+  // 散开：变成几圈倾斜的霓虹轨道（同一条灯管一个颜色一圈），照片在轨道之间飘
+  if (role[i] === 3) { sR[i] = 1.1; sY[i] = 0; } else { sR[i] = 2.6 + ringK * 2.1; sY[i] = gauss() * 0.02; }
+  sA[i] = rand() * TAU;
   sW[i] = 0.32 / Math.sqrt(sR[i] + 0.8);
 }
 
@@ -231,15 +226,17 @@ for (let i = 0; i < COUNT; i++) {
 for (let i = 0; i < COUNT; i++) {
   gPart[i] = role[i] === 5 ? 1 : role[i] === 4 ? 3 : alt[i] ? 2 : role[i] === 0 && rand() < 0.4 ? 1 : 0;
 }
-// 玻璃壳在球面上均匀分布（斐波那契球）
+// 玻璃壳画成霓虹线框球：四条经线 + 三条纬线
 {
-  const idx = [];
-  for (let i = 0; i < COUNT; i++) if (gPart[i] === 1) idx.push(i);
-  const n = idx.length, ga = Math.PI * (3 - Math.sqrt(5));
-  idx.forEach((i, j) => {
-    const y = 1 - (2 * (j + 0.5)) / n, r = Math.sqrt(1 - y * y), a = j * ga;
-    shellDir[i * 3] = Math.cos(a) * r; shellDir[i * 3 + 1] = y; shellDir[i * 3 + 2] = Math.sin(a) * r;
-  });
+  let j = 0;
+  for (let i = 0; i < COUNT; i++) {
+    if (gPart[i] !== 1) continue;
+    const ring = j++ % 7, a = rand() * TAU;
+    let dx, dy, dz;
+    if (ring < 4) { const ph = ring * Math.PI / 4; dx = Math.cos(a) * Math.cos(ph); dy = Math.sin(a); dz = Math.cos(a) * Math.sin(ph); }
+    else { const y0 = [-0.5, 0, 0.5][ring - 4], rr = Math.sqrt(1 - y0 * y0); dx = Math.cos(a) * rr; dy = y0; dz = Math.sin(a) * rr; }
+    shellDir[i * 3] = dx; shellDir[i * 3 + 1] = dy; shellDir[i * 3 + 2] = dz;
+  }
 }
 
 /* ---------- 爱心花环 ---------- */
@@ -277,37 +274,37 @@ function heartAt(u, out) {
   for (let i = 0; i < COUNT; i++) {
     const i3 = i * 3, ro = role[i];
     let x, y, z, d;
-    if (ro === 0 || ro === 2) { // 针叶、彩球：沿爱心轮廓围成一圈花环
+    const inner = (k) => { // 缩小的爱心轮廓，k 是大小
       const u = rand(); heartAt(u, hp);
-      const across = ro === 0 ? gauss() * 0.33 : gauss() * 0.2;
-      x = hp[0] + hp[2] * across; y = hp[1] + hp[3] * across;
-      z = ro === 0 ? gauss() * 0.3 : 0.32 + rand() * 0.15;
-      d = Math.min(u, 1 - u) * 2;
-    } else if (ro === 1) { // 灯串：绕着花环缠
+      x = hp[0] * k; y = (hp[1] - HEART_CY) * k + HEART_CY; z = 0; d = Math.min(u, 1 - u) * 2;
+    };
+    if (ro === 0) { // 三条灯管：贴着爱心轮廓并排三条
       const u = rand(); heartAt(u, hp);
-      const w = u * TAU * 22 + (i % 2) * Math.PI, across = Math.sin(w) * 0.42;
-      x = hp[0] + hp[2] * across; y = hp[1] + hp[3] * across; z = Math.cos(w) * 0.36;
+      const across = (strandOf[i] - 1) * 0.17 + gauss() * 0.01;
+      x = hp[0] + hp[2] * across; y = hp[1] + hp[3] * across; z = gauss() * 0.01;
       d = Math.min(u, 1 - u) * 2;
-    } else if (ro === 3) { // 树顶星：放到爱心顶部的凹口
-      const p = starPoint();
-      x = p[0] * 1.2; y = notchY + 0.45 + p[1] * 1.2; z = (rand() - 0.5) * 0.16; d = 0;
-    } else if (ro === 4) { // 树干：变成底部的蝴蝶结
+    } else if (ro === 1) { // 灯珠：最外面一圈虚线
+      const b = (rand() * 90) | 0, u = (b + 0.5) / 90; heartAt(u, hp);
+      x = hp[0] + hp[2] * 0.62 + gauss() * 0.025; y = hp[1] + hp[3] * 0.62 + gauss() * 0.025; z = 0;
+      d = Math.min(u, 1 - u) * 2;
+    } else if (ro === 2) inner(0.72); // 金色的中间一层
+    else if (ro === 5) inner(0.46); // 紫色的最里一层
+    else if (ro === 3) { // 树顶星：放到爱心顶部的凹口
+      const p = starEdge(rand() < 0.62 ? 1.2 : 0.86);
+      x = p[0]; y = notchY + 0.45 + p[1]; z = 0; d = 0;
+    } else { // 树干：变成底部的蝴蝶结轮廓
       const by = tipY + 0.15, k = rand();
       if (k < 0.72) { // 两个圈
-        const side = k < 0.36 ? -1 : 1, a = rand() * TAU, fill = rand() < 0.75 ? 1 : Math.sqrt(rand());
-        const ex = Math.cos(a) * 0.72 * fill, ey = Math.sin(a) * 0.38 * fill, rot = side * 0.38;
+        const side = k < 0.36 ? -1 : 1, a = rand() * TAU;
+        const ex = Math.cos(a) * 0.72, ey = Math.sin(a) * 0.38, rot = side * 0.38;
         x = side * 0.78 + ex * Math.cos(rot) - ey * Math.sin(rot); y = by + 0.12 + ex * Math.sin(rot) + ey * Math.cos(rot);
       } else if (k < 0.84) { // 中间的结
-        const a = rand() * TAU, rr = Math.sqrt(rand()) * 0.2;
-        x = Math.cos(a) * rr; y = by + Math.sin(a) * rr;
+        const a = rand() * TAU; x = Math.cos(a) * 0.2; y = by + Math.sin(a) * 0.2;
       } else { // 两条飘带
         const side = rand() < 0.5 ? -1 : 1, l = rand();
         x = side * (0.12 + l * 0.5) + Math.sin(l * 5) * 0.06; y = by - l * 1.05;
       }
-      z = 0.35 + gauss() * 0.06; d = 1;
-    } else { // 地面光环：爱心里面一层柔和的粉光
-      do { x = (rand() * 2 - 1) * 5.9; y = HEART_CY + (rand() * 2 - 1) * 5.6; } while (!inPoly(x, y, poly));
-      z = -0.4 + gauss() * 0.25; d = 0.35 + rand() * 0.65;
+      z = 0.3; d = 1;
     }
     tHeart[i3] = x; tHeart[i3 + 1] = y; tHeart[i3 + 2] = z; dHeart[i] = d;
   }
@@ -344,12 +341,12 @@ const pMat = new THREE.ShaderMaterial({
   uniforms: {
     uTime: { value: 0 }, uScale: { value: 60 }, uGold: { value: 0 }, uDim: { value: 1 }, uMaxSize: { value: 90 },
     uLit: { value: -0.2 }, uDust: { value: 1 }, uTreeW: { value: 0 }, uGlobe: { value: 0 }, uHeart: { value: 0 }, uFlash: { value: 0 },
-    uOrb: { value: 0 }, uCrisp: { value: REC ? 1 : 0 },
+    uOrb: { value: 0 }, uCrisp: { value: REC ? 1 : 0 }, uRefl: { value: 1 }, uGround: { value: TREE_BOTTOM - 0.85 },
     uGlobeC: { value: new THREE.Vector3() },
   },
   vertexShader: /* glsl */`
     attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aH; attribute float aRole; attribute float aAlt; attribute float aGlass;
-    uniform float uTime, uScale, uGold, uDim, uMaxSize, uLit, uDust, uTreeW, uGlobe, uHeart, uFlash, uOrb, uCrisp;
+    uniform float uTime, uScale, uGold, uDim, uMaxSize, uLit, uDust, uTreeW, uGlobe, uHeart, uFlash, uOrb, uCrisp, uRefl, uGround;
     uniform vec3 uGlobeC;
     varying vec3 vColor; varying float vAlpha;
     float isRole(float r) { return 1.0 - step(0.5, abs(aRole - r)); }
@@ -365,7 +362,8 @@ const pMat = new THREE.ShaderMaterial({
       float depth = -mv.z;
 
       // 点灯：还没亮的部分很暗，正在亮起的那一圈最亮
-      float unlit = 0.13 * isRole(0.0) + 0.04 * isRole(1.0) + 0.14 * isRole(2.0) + 0.05 * isRole(3.0) + 0.35 * isRole(4.0) + 0.08 * isRole(5.0);
+      // 没点亮的灯管：像没通电的霓虹管，只剩一点暗光
+      float unlit = 0.07 * isRole(0.0) + 0.05 * isRole(1.0) + 0.08 * isRole(2.0) + 0.06 * isRole(3.0) + 0.12 * isRole(4.0) + 0.1 * isRole(5.0);
       float lit = smoothstep(aH - 0.035, aH + 0.035, uLit);
       vec3 col = aColor * mix(unlit, 1.0, lit);
       float d = (aH - uLit) / 0.03;
@@ -377,15 +375,16 @@ const pMat = new THREE.ShaderMaterial({
       col = mix(col, vec3(0.95, 0.88, 0.72) * (0.3 + 0.45 * aSeed), uDust);
       // 开场蓄力：所有粒子聚成一颗金色能量球
       col = mix(col, vec3(1.0, 0.84, 0.55) * (0.6 + 0.8 * aSeed), uOrb);
-      // 爱心花环：蝴蝶结是金色，爱心里面一层粉光
-      col = mix(col, vec3(1.0, 0.74, 0.3), isRole(4.0) * uHeart);
-      col = mix(col, vec3(1.0, 0.42, 0.55) * 0.5, isRole(5.0) * uHeart);
+      // 霓虹爱心：外圈三条粉红灯管、中间金色、最里紫色，蝴蝶结金色
+      col = mix(col, vec3(1.0, 0.22, 0.5) * (1.0 + 0.2 * aSeed), isRole(0.0) * uHeart);
+      col = mix(col, vec3(1.0, 0.76, 0.3), (isRole(2.0) + isRole(4.0)) * uHeart);
+      col = mix(col, vec3(0.6, 0.42, 1.0), isRole(5.0) * uHeart);
       // 水晶球：玻璃壳冰蓝、边缘更亮（像真的玻璃球），左上一块高光；雪是白的，底座金色
       vec3 nw = normalize(mat3(modelMatrix) * (p - uGlobeC) + vec3(1e-4));
       vec3 vd = normalize(cameraPosition - (modelMatrix * vec4(p, 1.0)).xyz);
       float rim = pow(1.0 - abs(dot(nw, vd)), 2.0);
       float glint = pow(max(dot(nw, normalize(vec3(-0.45, 0.65, 0.6))), 0.0), 12.0);
-      col = mix(col, vec3(0.6, 0.8, 1.0) * (0.25 + 1.3 * rim) + vec3(1.0) * glint * 1.6, aGlass * uGlobe);
+      col = mix(col, vec3(0.3, 0.88, 1.0) * (0.7 + 0.8 * rim) + vec3(1.0) * glint * 1.2, aGlass * uGlobe); // 冰蓝色的霓虹线框
       col = mix(col, vec3(1.15), aAlt * uGlobe);
       col = mix(col, vec3(1.0, 0.74, 0.3) * 0.85, isRole(4.0) * uGlobe);
 
@@ -396,7 +395,9 @@ const pMat = new THREE.ShaderMaterial({
       s *= mix(1.0, 0.55, uOrb) * mix(1.0, 1.3, uCrisp);
       gl_PointSize = min(s * uScale * tw / depth, uMaxSize);
       vColor = mix(col, vec3(1.0, 0.62, 0.22), uGold * 0.55) * (1.0 + uFlash);
-      vAlpha = uDim * (0.55 + 0.45 * tw) * smoothstep(1.5, 7.0, depth) * mix(1.0, 0.28, uOrb); // 能量球里粒子挤得很密，调暗才不会冲成一片白
+      vAlpha = uDim * (0.55 + 0.45 * tw) * smoothstep(1.5, 7.0, depth) * mix(1.0, 0.28, uOrb);
+      // 地面倒影（uRefl < 1）：离地面越远越淡
+      if (uRefl < 0.999) vAlpha *= uRefl * smoothstep(uGround - 5.5, uGround, (modelMatrix * vec4(p, 1.0)).y); // 能量球里粒子挤得很密，调暗才不会冲成一片白
     }`,
   fragmentShader: GLOW_FRAG,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -407,6 +408,18 @@ scene.add(treeGroup);
 const points = new THREE.Points(pGeo, pMat);
 points.frustumCulled = false;
 treeGroup.add(points);
+// 地面倒影：同一批粒子上下翻转画在地面下面，很淡
+const reflGroup = new THREE.Group();
+reflGroup.scale.y = -1; reflGroup.position.y = 2 * (TREE_BOTTOM - 0.85);
+const reflMat = new THREE.ShaderMaterial({
+  uniforms: { ...pMat.uniforms, uRefl: { value: 0 } },
+  vertexShader: pMat.vertexShader, fragmentShader: GLOW_FRAG,
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const reflPoints = new THREE.Points(pGeo, reflMat);
+reflPoints.frustumCulled = false;
+reflGroup.add(reflPoints);
+scene.add(reflGroup);
 
 // 树顶星的光晕
 const starGlow = (() => {
@@ -932,12 +945,16 @@ const PHOTO_CAPTIONS = ['Merry Christmas', 'With love', 'Best wishes', 'Happy ho
 function makeCardTexture(paint, caption) {
   const W = 512, H = 640, c = document.createElement('canvas'); c.width = W; c.height = H;
   const g = c.getContext('2d');
-  g.fillStyle = '#f4eee1'; roundRect(g, 0, 0, W, H, 14); g.fill();
-  g.save(); roundRect(g, 26, 26, 460, 460, 4); g.clip(); paint(g, 26, 26, 460, 460); g.restore();
-  g.fillStyle = '#33261c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  // 黑底卡片 + 金色霓虹边框，和霓虹树一个风格
+  g.fillStyle = '#07070d'; roundRect(g, 0, 0, W, H, 22); g.fill();
+  g.save(); roundRect(g, 30, 30, 452, 452, 8); g.clip(); paint(g, 30, 30, 452, 452); g.restore();
+  g.save(); g.shadowColor = 'rgba(255,201,77,0.95)'; g.shadowBlur = 22;
+  g.strokeStyle = '#ffd77a'; g.lineWidth = 7; roundRect(g, 12, 12, W - 24, H - 24, 18); g.stroke(); g.stroke(); g.restore();
+  g.shadowColor = 'rgba(255,46,99,0.9)'; g.shadowBlur = 16;
+  g.fillStyle = '#ff7fa3'; g.textAlign = 'center'; g.textBaseline = 'middle';
   let s = 54; g.font = `${s}px ${SCRIPT_FONT}`;
   while (g.measureText(caption).width > 440 && s > 24) { s -= 3; g.font = `${s}px ${SCRIPT_FONT}`; }
-  g.fillText(caption, W / 2, 566);
+  g.fillText(caption, W / 2, 566); g.shadowBlur = 0;
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -2023,7 +2040,7 @@ function frame(now) {
   const facing = mode === 'heart' || mode === 'globe';
   const desired = facing ? 0 : mode === 'dust' ? AUTO_SPIN * 0.4 : AUTO_SPIN;
   if (!pointer.down) { spinVel = damp(spinVel, desired, facing ? 4 : 1.6, dt); theta += spinVel * dt; }
-  treeGroup.rotation.y = theta;
+  treeGroup.rotation.y = theta; reflGroup.rotation.y = theta;
   const cosT = Math.cos(theta), sinT = Math.sin(theta);
 
   // ---- 相机：点灯时的推镜、炸开时的震动；用鼠标时跟着鼠标轻轻偏一点 ----
@@ -2094,7 +2111,10 @@ function frame(now) {
   for (let i = 0; i < COUNT; i++) {
     const i3 = i * 3;
     let tx, ty, tz;
-    if (mode === 'tree') { tx = tTree[i3]; ty = tTree[i3 + 1]; tz = tTree[i3 + 2]; }
+    if (mode === 'tree') {
+      tx = tTree[i3]; ty = tTree[i3 + 1]; tz = tTree[i3 + 2];
+      if (role[i] === 3) { const X = tx, Z = tz; tx = X * cosT - Z * sinT; tz = X * sinT + Z * cosT; } // 星星一直正对镜头
+    }
     else if (mode === 'scatter') { galaxyTarget(i, t, gOut); tx = gOut[0]; ty = gOut[1]; tz = gOut[2]; }
     else if (mode === 'dust') {
       const sd = seeds[i];
@@ -2119,7 +2139,7 @@ function frame(now) {
         const rr = Math.min(gR * 0.8 * Math.sqrt((sd * 7.31) % 1), lim);
         tx = gLx + Math.cos(a) * rr; ty = gCy + yy; tz = gLz + Math.sin(a) * rr;
       } else if (gp === 3) { // 底座
-        const fr = (seeds[i] * 5.3) % 1, a = seeds[i] * TAU * 13.7, rb = gR * (0.62 + 0.2 * fr);
+        const fr = (seeds[i] * 5.3) % 1 < 0.5 ? 0 : 1, a = ((seeds[i] * 97.3) % 1) * TAU, rb = gR * (0.62 + 0.2 * fr); // 底座：上下两圈灯管
         tx = gLx + Math.cos(a) * rb; ty = gCy - gR * (0.94 + 0.3 * fr); tz = gLz + Math.sin(a) * rb;
       } else { // 球里的小圣诞树，慢慢转
         const X = tTree[i3] * gS, Z = tTree[i3 + 2] * gS;
@@ -2165,12 +2185,14 @@ function frame(now) {
   U.uLit.value = litLevel; U.uDust.value = dustW; U.uTreeW.value = treeW;
   U.uGlobe.value = globeW; U.uHeart.value = heartW; U.uFlash.value = flash;
   U.uOrb.value = orbW * (0.55 + 0.45 * chargeLevel);
+  reflMat.uniforms.uRefl.value = 0.28 * treeW * (stage === 'lit' || stage === 'lighting' ? 1 : 0.3);
+  reflPoints.visible = reflMat.uniforms.uRefl.value > 0.005;
   U.uGlobeC.value.set(gLx, gCy, gLz);
   bloom.strength = Math.max(0.2, (REC ? 0.62 : 0.8) - 0.2 * globeW + bloomPulse); // 录屏时泛光收一点，画面更通透
   // 树顶星：点亮后有光晕和慢慢转的光芒，刚点亮那一下最亮
   const starVis = treeW * starOn;
-  starGlow.material.opacity = starVis * 0.85 * (0.85 + 0.15 * Math.sin(t * 2.2)) + starFlash * treeW * 0.6;
-  starGlow.scale.setScalar(3.6 * (1 + 2.4 * starFlash));
+  starGlow.material.opacity = starVis * 0.42 * (0.85 + 0.15 * Math.sin(t * 2.2)) + starFlash * treeW * 0.6; // 光晕收小，露出霓虹星形轮廓
+  starGlow.scale.setScalar(2.6 * (1 + 2.4 * starFlash));
   starRays.material.opacity = starVis * (0.45 + 0.15 * Math.sin(t * 1.7)) + starFlash * 0.8 * treeW;
   starRays.material.rotation = t * 0.12;
   starRays.scale.setScalar(6.5 * (1 + 1.6 * starFlash) * (0.95 + 0.05 * Math.sin(t * 2.6)));
