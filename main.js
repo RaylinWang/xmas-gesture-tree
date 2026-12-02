@@ -106,8 +106,25 @@ const treeRadius = (h) => {
 // 霓虹光绘风：整棵树由发光的灯管线条画成
 const NEON_STRANDS = ['#ffc94d', '#ff2e63', '#2dff8a']; // 金、红、绿三条螺旋灯管
 const NEON_RINGS = ['#ff2e63', '#ffc94d', '#45e0ff', '#ff6fd8', '#2dff8a'];
-const SPIRAL_TURNS = 4.2, BEADS = 140;
+const SPIRAL_TURNS = 6.5, BEADS = 210;
+const TUBE = 0.022; // 灯管粗细：粒子在灯管截面上的散布（再配合着色器里树形、爱心时放大灯管粒子）
 const coneR = (h) => TREE_R * Math.pow(1 - h, 1.05) + 0.05;
+// 灯管上的粒子按弧长均匀排：下面圈大、上面圈小，按高度随机取点会下面稀上面密，还会一段段断开
+const STRAND_TOP = 0.95;
+const strandH = (() => {
+  const N = 1200, cum = new Float32Array(N + 1);
+  for (let k = 1; k <= N; k++) {
+    const h = (k / N) * STRAND_TOP, dh = STRAND_TOP / N;
+    cum[k] = cum[k - 1] + Math.hypot(TAU * SPIRAL_TURNS * coneR(h), TREE_H) * dh;
+  }
+  return (u) => { // u: 0 → 1 沿灯管的位置，返回高度 h
+    const target = u * cum[N];
+    let lo = 0, hi = N;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] < target) lo = mid; else hi = mid; }
+    return ((lo + (target - cum[lo]) / (cum[hi] - cum[lo] || 1)) / N) * STRAND_TOP;
+  };
+})();
+const strandSeen = [0, 0, 0];
 const ORN = []; // 挂在树上的霓虹圆环
 for (let k = 0; k < 22; k++) { const h = 0.08 + 0.78 * ((k + 0.5) / 22); ORN.push({ h, a: k * 2.39996, col: NEON_RINGS[k % NEON_RINGS.length] }); }
 
@@ -169,27 +186,27 @@ function galaxyTarget(i, t, out) {
 for (let i = 0; i < COUNT; i++) {
   const i3 = i * 3, r = rand();
   let x, y, z, s, c, m, ringK = (rand() * 5) | 0;
-  if (r < 0.56) { // 三条螺旋灯管，一条线连着一条线
-    const strand = (rand() * 3) | 0, h = rand() * 0.95;
-    const a = h * TAU * SPIRAL_TURNS + strand * TAU / 3, R = coneR(h) + gauss() * 0.012;
-    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM + h * TREE_H + gauss() * 0.012;
-    c = NEON_STRANDS[strand]; m = 1 + rand() * 0.25; s = 0.95 + rand() * 0.35;
+  if (r < 0.62) { // 三条螺旋灯管，一条线连着一条线
+    const strand = (rand() * 3) | 0, h = strandH((strandSeen[strand]++ * 0.6180339887 + strand * 0.31) % 1);
+    const a = h * TAU * SPIRAL_TURNS + strand * TAU / 3, R = coneR(h) + gauss() * TUBE;
+    x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM + h * TREE_H + gauss() * TUBE;
+    c = NEON_STRANDS[strand]; m = 0.8 + rand() * 0.2; s = 1 + rand() * 0.25;
     strandOf[i] = strand; ringK = strand;
-  } else if (r < 0.7) { // 白色珠串灯：一颗颗灯珠，夹在灯管之间
+  } else if (r < 0.73) { // 白色珠串灯：一颗颗灯珠，夹在灯管之间
     const b = (rand() * BEADS) | 0, h = ((b + 0.5) / BEADS) * 0.93;
     const a = h * TAU * SPIRAL_TURNS + TAU / 6, R = coneR(h) * 0.98;
     x = Math.cos(a) * R + gauss() * 0.03; z = Math.sin(a) * R + gauss() * 0.03; y = TREE_BOTTOM + h * TREE_H + gauss() * 0.03;
     c = '#eafcff'; m = 1.1; s = 1.1 + rand() * 0.4; ringK = 3;
-  } else if (r < 0.8) { // 霓虹圆环挂饰：环面朝外
+  } else if (r < 0.83) { // 霓虹圆环挂饰：环面朝外
     const o = ORN[(rand() * ORN.length) | 0], R0 = coneR(o.h) * 1.02, ca = Math.cos(o.a), sa = Math.sin(o.a);
     const t = rand() * TAU, rr = o.h < 0.5 ? 0.27 : 0.21;
     x = ca * R0 - sa * Math.cos(t) * rr; z = sa * R0 + ca * Math.cos(t) * rr; y = TREE_BOTTOM + o.h * TREE_H + Math.sin(t) * rr;
     c = o.col; m = 1.15; s = 0.9 + rand() * 0.3; ringK = 4;
-  } else if (r < 0.85) { // 树顶星：内外两层轮廓
+  } else if (r < 0.88) { // 树顶星：内外两层轮廓
     const p = starEdge(rand() < 0.62 ? 1 : 0.72);
     x = p[0]; y = STAR_Y + p[1]; z = (rand() - 0.5) * 0.04;
     c = rand() < 0.75 ? '#ffd76a' : '#ffffff'; m = 1.35; s = 1 + rand() * 0.4;
-  } else if (r < 0.89) { // 树干：上下两圈加四根竖线的琥珀色灯管
+  } else if (r < 0.92) { // 树干：上下两圈加四根竖线的琥珀色灯管
     const u = rand(), R = 0.3;
     if (u < 0.5) { const a = ((rand() * 4) | 0) * (TAU / 4) + 0.4; x = Math.cos(a) * R; z = Math.sin(a) * R; y = TREE_BOTTOM - rand() * 0.85; }
     else { const a = rand() * TAU; x = Math.cos(a) * R; z = Math.sin(a) * R; y = u < 0.75 ? TREE_BOTTOM : TREE_BOTTOM - 0.85; }
@@ -200,7 +217,7 @@ for (let i = 0; i < COUNT; i++) {
     c = ring ? '#45e0ff' : '#7a6bff'; m = ring ? 0.75 : 0.6; s = 0.8 + rand() * 0.3;
   }
   tTree[i3] = x; tTree[i3 + 1] = y; tTree[i3 + 2] = z;
-  role[i] = r < 0.56 ? 0 : r < 0.7 ? 1 : r < 0.8 ? 2 : r < 0.85 ? 3 : r < 0.89 ? 4 : 5;
+  role[i] = r < 0.62 ? 0 : r < 0.73 ? 1 : r < 0.83 ? 2 : r < 0.88 ? 3 : r < 0.92 ? 4 : 5;
   alt[i] = role[i] === 0 && rand() < 0.2 ? 1 : 0;
   setColor(i, c, m);
   sizes[i] = s;
@@ -280,12 +297,12 @@ function heartAt(u, out) {
     };
     if (ro === 0) { // 三条灯管：贴着爱心轮廓并排三条
       const u = rand(); heartAt(u, hp);
-      const across = (strandOf[i] - 1) * 0.17 + gauss() * 0.01;
-      x = hp[0] + hp[2] * across; y = hp[1] + hp[3] * across; z = gauss() * 0.01;
+      const across = (strandOf[i] - 1) * 0.3 + gauss() * TUBE * 0.6;
+      x = hp[0] + hp[2] * across; y = hp[1] + hp[3] * across; z = gauss() * TUBE * 0.6;
       d = Math.min(u, 1 - u) * 2;
     } else if (ro === 1) { // 灯珠：最外面一圈虚线
       const b = (rand() * 90) | 0, u = (b + 0.5) / 90; heartAt(u, hp);
-      x = hp[0] + hp[2] * 0.62 + gauss() * 0.025; y = hp[1] + hp[3] * 0.62 + gauss() * 0.025; z = 0;
+      x = hp[0] + hp[2] * 0.78 + gauss() * 0.025; y = hp[1] + hp[3] * 0.78 + gauss() * 0.025; z = 0;
       d = Math.min(u, 1 - u) * 2;
     } else if (ro === 2) inner(0.72); // 金色的中间一层
     else if (ro === 5) inner(0.46); // 紫色的最里一层
@@ -327,15 +344,25 @@ pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 40);
 const GLOW_FRAG = /* glsl */`
   uniform float uCrisp;
   varying vec3 vColor; varying float vAlpha;
+  #ifdef TUBE
+  varying float vTube;
+  #endif
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d2 = dot(c, c);
     if (d2 > 0.25) discard;
     // uCrisp = 1（录屏模式）：亮核更小更亮、柔光更窄，一颗颗光点分得清，不会糊成一团雾
-    float core = exp(-d2 * mix(40.0, 65.0, uCrisp));
-    float halo = exp(-d2 * mix(9.0, 20.0, uCrisp)) * mix(0.4, 0.28, uCrisp);
-    gl_FragColor = vec4(vColor * (core * mix(1.5, 1.9, uCrisp) + halo) * vAlpha, 1.0);
+    float kc = mix(40.0, 65.0, uCrisp), kh = mix(9.0, 20.0, uCrisp);
+    float gc = mix(1.5, 1.9, uCrisp), gh = mix(0.4, 0.28, uCrisp);
+    #ifdef TUBE
+    // 灯管粒子：亮核更宽更柔，相邻的连成一整根灯管
+    kc = mix(kc, 14.0, vTube); kh = mix(kh, 5.0, vTube); gc = mix(gc, 0.4, vTube); gh = mix(gh, 0.07, vTube);
+    #endif
+    float core = exp(-d2 * kc);
+    float halo = exp(-d2 * kh) * gh;
+    gl_FragColor = vec4(vColor * (core * gc + halo) * vAlpha, 1.0);
   }`;
+const TUBE_FRAG = '#define TUBE\n' + GLOW_FRAG;
 
 const pMat = new THREE.ShaderMaterial({
   uniforms: {
@@ -348,17 +375,20 @@ const pMat = new THREE.ShaderMaterial({
     attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aH; attribute float aRole; attribute float aAlt; attribute float aGlass;
     uniform float uTime, uScale, uGold, uDim, uMaxSize, uLit, uDust, uTreeW, uGlobe, uHeart, uFlash, uOrb, uCrisp, uRefl, uGround;
     uniform vec3 uGlobeC;
-    varying vec3 vColor; varying float vAlpha;
+    varying vec3 vColor; varying float vAlpha; varying float vTube;
     float isRole(float r) { return 1.0 - step(0.5, abs(aRole - r)); }
     void main() {
       vec3 p = position;
+      // 树形、爱心里的灯管：不抖不快闪，亮度稳，看起来才像一整根灯管而不是一串碎光点
+      float tubeT = isRole(0.0) * uTreeW, tubeH = isRole(0.0) * uHeart, tubeW = max(tubeT, tubeH);
       // 录屏模式（uCrisp = 1）几乎不抖、不快闪：画面里到处细碎地变，视频一压缩就糊
-      p.x += sin(uTime * 0.9 + aSeed * 31.0) * 0.025 * (1.0 - 0.8 * uCrisp);
-      p.y += cos(uTime * 0.7 + aSeed * 17.0) * 0.025 * (1.0 - 0.8 * uCrisp);
+      float wob = 0.025 * (1.0 - 0.8 * max(uCrisp, tubeW));
+      p.x += sin(uTime * 0.9 + aSeed * 31.0) * wob;
+      p.y += cos(uTime * 0.7 + aSeed * 17.0) * wob;
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       gl_Position = projectionMatrix * mv;
       float tw = mix(0.72 + 0.28 * sin(uTime * (1.2 + aSeed * 3.5) + aSeed * 60.0),
-                     0.88 + 0.12 * sin(uTime * (0.35 + aSeed * 0.6) + aSeed * 60.0), uCrisp);
+                     0.88 + 0.12 * sin(uTime * (0.35 + aSeed * 0.6) + aSeed * 60.0), max(uCrisp, tubeW));
       float depth = -mv.z;
 
       // 点灯：还没亮的部分很暗，正在亮起的那一圈最亮
@@ -376,7 +406,7 @@ const pMat = new THREE.ShaderMaterial({
       // 开场蓄力：所有粒子聚成一颗金色能量球
       col = mix(col, vec3(1.0, 0.84, 0.55) * (0.6 + 0.8 * aSeed), uOrb);
       // 霓虹爱心：外圈三条粉红灯管、中间金色、最里紫色，蝴蝶结金色
-      col = mix(col, vec3(1.0, 0.22, 0.5) * (1.0 + 0.2 * aSeed), isRole(0.0) * uHeart);
+      col = mix(col, vec3(1.0, 0.22, 0.5) * (0.62 + 0.1 * aSeed), isRole(0.0) * uHeart);
       col = mix(col, vec3(1.0, 0.76, 0.3), (isRole(2.0) + isRole(4.0)) * uHeart);
       col = mix(col, vec3(0.6, 0.42, 1.0), isRole(5.0) * uHeart);
       // 水晶球：玻璃壳冰蓝、边缘更亮（像真的玻璃球），左上一块高光；雪是白的，底座金色
@@ -393,13 +423,17 @@ const pMat = new THREE.ShaderMaterial({
       s *= mix(1.0, 0.5 + 0.3 * aGlass + 0.45 * aAlt, uGlobe);
       s *= mix(1.0, 0.75, uDust);
       s *= mix(1.0, 0.55, uOrb) * mix(1.0, 1.3, uCrisp);
+      // 圣诞树、爱心里的灯管粒子放大，连成粗灯管；能量球、水晶球、散开时不放大
+      // 爱心一圈比树上的螺旋短得多，粒子挤得密，放大少一点，不然三条灯管糊成一条白带
+      s *= 1.0 + 2.0 * tubeT + 0.7 * tubeH + 0.2 * isRole(1.0) * max(uTreeW, uHeart);
+      vTube = tubeW;
       gl_PointSize = min(s * uScale * tw / depth, uMaxSize);
       vColor = mix(col, vec3(1.0, 0.62, 0.22), uGold * 0.55) * (1.0 + uFlash);
       vAlpha = uDim * (0.55 + 0.45 * tw) * smoothstep(1.5, 7.0, depth) * mix(1.0, 0.28, uOrb);
       // 地面倒影（uRefl < 1）：离地面越远越淡
       if (uRefl < 0.999) vAlpha *= uRefl * smoothstep(uGround - 5.5, uGround, (modelMatrix * vec4(p, 1.0)).y); // 能量球里粒子挤得很密，调暗才不会冲成一片白
     }`,
-  fragmentShader: GLOW_FRAG,
+  fragmentShader: TUBE_FRAG,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
 });
 
@@ -413,7 +447,7 @@ const reflGroup = new THREE.Group();
 reflGroup.scale.y = -1; reflGroup.position.y = 2 * (TREE_BOTTOM - 0.85);
 const reflMat = new THREE.ShaderMaterial({
   uniforms: { ...pMat.uniforms, uRefl: { value: 0 } },
-  vertexShader: pMat.vertexShader, fragmentShader: GLOW_FRAG,
+  vertexShader: pMat.vertexShader, fragmentShader: TUBE_FRAG,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
 });
 const reflPoints = new THREE.Points(pGeo, reflMat);
