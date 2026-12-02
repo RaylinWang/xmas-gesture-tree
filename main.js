@@ -73,7 +73,8 @@ scene.background = (() => {
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, REC ? 0.4 : 0.55, 0.1); // 录屏时光晕范围小一点，不发雾
+// 录屏时光晕范围小一点、只照最亮的地方，不发雾
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.8, REC ? 0.4 : 0.55, REC ? 0.28 : 0.1);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -324,25 +325,28 @@ pGeo.setAttribute('aGlass', new THREE.BufferAttribute(gPart.map((v) => (v === 1 
 pGeo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 40);
 
 const GLOW_FRAG = /* glsl */`
+  uniform float uCrisp;
   varying vec3 vColor; varying float vAlpha;
   void main() {
     vec2 c = gl_PointCoord - 0.5;
     float d2 = dot(c, c);
     if (d2 > 0.25) discard;
-    float core = exp(-d2 * 40.0);
-    float halo = exp(-d2 * 9.0) * 0.4;
-    gl_FragColor = vec4(vColor * (core * 1.5 + halo) * vAlpha, 1.0);
+    // uCrisp = 1（录屏模式）：亮核更小更亮、柔光更窄，一颗颗光点分得清，不会糊成一团雾
+    float core = exp(-d2 * mix(40.0, 90.0, uCrisp));
+    float halo = exp(-d2 * mix(9.0, 26.0, uCrisp)) * mix(0.4, 0.25, uCrisp);
+    gl_FragColor = vec4(vColor * (core * mix(1.5, 2.2, uCrisp) + halo) * vAlpha, 1.0);
   }`;
 
 const pMat = new THREE.ShaderMaterial({
   uniforms: {
     uTime: { value: 0 }, uScale: { value: 60 }, uGold: { value: 0 }, uDim: { value: 1 }, uMaxSize: { value: 90 },
     uLit: { value: -0.2 }, uDust: { value: 1 }, uTreeW: { value: 0 }, uGlobe: { value: 0 }, uHeart: { value: 0 }, uFlash: { value: 0 },
+    uOrb: { value: 0 }, uCrisp: { value: REC ? 1 : 0 },
     uGlobeC: { value: new THREE.Vector3() },
   },
   vertexShader: /* glsl */`
     attribute vec3 aColor; attribute float aSize; attribute float aSeed; attribute float aH; attribute float aRole; attribute float aAlt; attribute float aGlass;
-    uniform float uTime, uScale, uGold, uDim, uMaxSize, uLit, uDust, uTreeW, uGlobe, uHeart, uFlash;
+    uniform float uTime, uScale, uGold, uDim, uMaxSize, uLit, uDust, uTreeW, uGlobe, uHeart, uFlash, uOrb, uCrisp;
     uniform vec3 uGlobeC;
     varying vec3 vColor; varying float vAlpha;
     float isRole(float r) { return 1.0 - step(0.5, abs(aRole - r)); }
@@ -366,6 +370,8 @@ const pMat = new THREE.ShaderMaterial({
       col *= mix(1.0, chase, isRole(1.0) * uTreeW * lit);
       // 开场星尘
       col = mix(col, vec3(0.95, 0.88, 0.72) * (0.3 + 0.45 * aSeed), uDust);
+      // 开场蓄力：所有粒子聚成一颗金色能量球
+      col = mix(col, vec3(1.0, 0.84, 0.55) * (0.6 + 0.8 * aSeed), uOrb);
       // 爱心花环：蝴蝶结是金色，爱心里面一层粉光
       col = mix(col, vec3(1.0, 0.74, 0.3), isRole(4.0) * uHeart);
       col = mix(col, vec3(1.0, 0.42, 0.55) * 0.5, isRole(5.0) * uHeart);
@@ -382,9 +388,10 @@ const pMat = new THREE.ShaderMaterial({
       float s = mix(aSize, min(aSize, 1.1), uGold) * mix(1.0, 0.8, uGold);
       s *= mix(1.0, 0.5 + 0.3 * aGlass + 0.45 * aAlt, uGlobe);
       s *= mix(1.0, 0.75, uDust);
+      s *= mix(1.0, 0.55, uOrb) * mix(1.0, 1.3, uCrisp);
       gl_PointSize = min(s * uScale * tw / depth, uMaxSize);
       vColor = mix(col, vec3(1.0, 0.62, 0.22), uGold * 0.55) * (1.0 + uFlash);
-      vAlpha = uDim * (0.55 + 0.45 * tw) * smoothstep(1.5, 7.0, depth);
+      vAlpha = uDim * (0.55 + 0.45 * tw) * smoothstep(1.5, 7.0, depth) * mix(1.0, 0.28, uOrb); // 能量球里粒子挤得很密，调暗才不会冲成一片白
     }`,
   fragmentShader: GLOW_FRAG,
   transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
@@ -650,7 +657,7 @@ const fx = (() => {
   geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(sd, 1));
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 60 }, uTime: { value: 0 } },
+    uniforms: { uScale: { value: 60 }, uTime: { value: 0 }, uCrisp: { value: REC ? 1 : 0 } },
     vertexShader: /* glsl */`
       attribute float aLife; attribute float aSize; attribute vec3 aColor; attribute float aSeed;
       uniform float uScale, uTime;
@@ -1134,6 +1141,13 @@ const sound = {
     env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(vol, t + 0.03); env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(env); env.connect(this.sfx); o.start(t); o.stop(t + dur + 0.05);
   },
+  // 张开手掌时把蓄力的嗡鸣立刻收掉
+  stopCharge() {
+    const env = this.chargeEnv; this.chargeEnv = null;
+    if (!env || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    env.gain.cancelScheduledValues(t); env.gain.setValueAtTime(Math.max(env.gain.value, 0.0001), t); env.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+  },
   // 烟花炸开时把背景音乐压低一会儿，让爆炸声出来
   duck(t, dur) {
     const g = this.music.gain;
@@ -1162,6 +1176,21 @@ const sound = {
     if (kind === 'form') { this.noiseHit(t, 1.1, 0.12, 'bandpass', 4000, 300, 0.9); up(['C5', 'G5', 'C6'], 0.12, 2.2, 0.07, t + 0.5); return; }
     if (kind === 'light') { const sc = ['C5', 'D5', 'E5', 'G5', 'A5', 'C6', 'D6', 'E6', 'G6', 'A6']; this.bell(NOTE[sc[Math.min(arg, 9)]], t, 1.6, 0.1, this.sfx); return; }
     if (kind === 'ignite') { up(['C6', 'E6', 'G6', 'C7', 'E7'], 0.05, 2.6, 0.11); this.noiseHit(t, 1.4, 0.06, 'highpass', 6000, 0, 0.7); return; }
+    if (kind === 'charge') { // 蓄力：越来越高、越来越响的嗡鸣，加上越来越密的叮叮声
+      const ctx = this.ctx, o = ctx.createOscillator(), o2 = ctx.createOscillator(), lp = ctx.createBiquadFilter(), env = ctx.createGain();
+      o.type = 'sawtooth'; o2.type = 'sine';
+      o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(260, t + 1.5);
+      o2.frequency.setValueAtTime(140, t); o2.frequency.exponentialRampToValueAtTime(880, t + 1.5);
+      lp.type = 'lowpass'; lp.frequency.setValueAtTime(300, t); lp.frequency.exponentialRampToValueAtTime(3200, t + 1.5);
+      env.gain.setValueAtTime(0.0001, t); env.gain.exponentialRampToValueAtTime(0.2, t + 1.4);
+      env.gain.exponentialRampToValueAtTime(0.07, t + 4); env.gain.exponentialRampToValueAtTime(0.0001, t + 8.5);
+      o.connect(lp); o2.connect(lp); lp.connect(env); env.connect(this.sfx);
+      o.start(t); o2.start(t); o.stop(t + 8.6); o2.stop(t + 8.6);
+      this.chargeEnv = env;
+      const ns = ['C6', 'E6', 'G6', 'C7'];
+      for (let k = 0; k < 12; k++) this.bell(NOTE[ns[k % 4]], t + 1.4 * Math.sqrt(k / 12), 0.5, 0.03 + 0.004 * k, this.sfx);
+      return;
+    }
     if (kind === 'launch') { // arg：升空要多久
       const d = arg || 1;
       this.sweep(t, 520, 2400, d, 0.07, 'triangle');              // 往上蹿的哨声
@@ -1262,11 +1291,41 @@ function setMode(m, quiet) {
   updateChips();
 }
 
-/* ---------- 开场：星尘 → 握拳出现圣诞树 → 自动点灯 ---------- */
+/* ---------- 开场：星尘 → 握拳蓄力成能量球 → 张开手掌炸开成圣诞树 → 自动点灯 ---------- */
 const STAGE_HINT = {
-  dust: { cam: '✊ 握拳，让圣诞树出现', mouse: '点「握拳」或按 1，让圣诞树出现',
-    camTip: '先握拳，让圣诞树出现。', mouseTip: '先点「握拳」或按 1，让圣诞树出现。' },
+  dust: { cam: '✊ 握拳蓄力，再张开手掌', mouse: '点「握拳」或按 1，让圣诞树出现',
+    camTip: '先握拳蓄力，再张开手掌放出圣诞树。', mouseTip: '先点「握拳」或按 1，让圣诞树出现。' },
+  charge: { cam: '🖐️ 张开手掌，放出圣诞树', mouse: '蓄力中…', camTip: '张开手掌，放出圣诞树。', mouseTip: '蓄力中…' },
 };
+const ORB_Y = 0.3, ORB_R = 1.5;
+let chargeT0 = 0, chargeLevel = 0, orbW = 0, nextChargeRing = 0, releaseTimer = 0;
+// 握拳：星尘旋转着吸进中间，聚成一颗越来越亮的能量球
+function startCharge() {
+  if (stage !== 'dust') return;
+  stage = 'charge'; chargeT0 = performance.now() / 1000; chargeLevel = 0; nextChargeRing = 0;
+  setMode('orb', true);
+  sound.play('charge');
+  refreshStageHint();
+  updateChips();
+}
+// 张开手掌：能量球炸开，粒子从下往上旋成圣诞树。蓄力不到半秒就等到半秒再炸
+function releaseCharge() {
+  if (stage !== 'charge' || releaseTimer) return;
+  const wait = 0.5 - (performance.now() / 1000 - chargeT0);
+  if (wait > 0) { releaseTimer = setTimeout(() => { releaseTimer = 0; releaseCharge(); }, wait * 1000); return; }
+  const power = 0.6 + 0.6 * chargeLevel;
+  for (let i = 0; i < COUNT; i++) {
+    const i3 = i * 3, dx = pos[i3], dy = pos[i3 + 1] - ORB_Y, dz = pos[i3 + 2];
+    const len = Math.hypot(dx, dy, dz) || 1, f = (7 + rand() * 9) * power;
+    vel[i3] += (dx / len) * f; vel[i3 + 1] += (dy / len) * f + 2; vel[i3 + 2] += (dz / len) * f;
+  }
+  flash = 0.9; bloomPulse = 1.4; shakeAmp = Math.max(shakeAmp, 0.55);
+  rings.spawn(tmpV.set(0, ORB_Y, 0), '#ffffff', 18, 1.2);
+  rings.spawn(tmpV.set(0, ORB_Y, 0), '#ffd98a', 12, 1.5);
+  sound.stopCharge();
+  sound.play('boom', 1.3);
+  formTree();
+}
 const stageHintEl = $('#stageHint'), stageHintText = $('#stageHintText');
 function refreshStageHint() {
   const h = STAGE_HINT[stage];
@@ -1284,15 +1343,16 @@ function hintStage() {
 }
 // 手势、按钮、键盘想切换形态时都走这里：开场时先要握拳，点灯时等它点完
 function requestMode(m) {
-  if (stage === 'dust') { if (m === 'tree') formTree(); else hintStage(); return; }
+  if (stage === 'dust') { if (m === 'tree') startCharge(); else hintStage(); return; }
+  if (stage === 'charge') { if (m === 'scatter') releaseCharge(); return; }
   if (stage !== 'lit') return;
   setMode(m);
 }
 function formTree() {
-  if (stage !== 'dust') return;
+  if (stage !== 'dust' && stage !== 'charge') return;
   stage = 'dark'; darkSince = performance.now() / 1000;
   setMode('tree', true);
-  showBanner(inputMode === 'camera' ? '✊ 握拳' : '按 1', '圣诞树出现了');
+  showBanner(inputMode === 'camera' ? '🖐️ 张开手掌' : '按 1', '圣诞树出现了');
   sound.play('form');
   stageHintEl.hidden = true;
   updateChips();
@@ -1319,11 +1379,15 @@ function finishLighting() {
     if (stage === 'lit') toast(inputMode === 'camera' ? '试试：张开手掌、伸出食指、比耶、比 OK、点赞。' : '按 2、3、4、5 试试，移动鼠标会拖出星光。', 6000);
   }, 1700);
   nextMeteor = performance.now() / 1000 + 4;
+  // 点亮后两边各放一朵烟花庆祝
+  setTimeout(() => launchFirework(-1, 'peony', 1.1), 200);
+  setTimeout(() => launchFirework(1, 'willow', 1.1), 450);
   updateChips();
 }
 // 重新开场：回到星尘，方便录第二遍
 function restartOpening() {
   releaseCard();
+  clearTimeout(releaseTimer); releaseTimer = 0; sound.stopCharge();
   stage = 'dust'; starIgnited = false; litLevel = -0.2; nextMeteor = Infinity;
   sound.setMusic(false);
   setMode('dust', true);
@@ -1362,13 +1426,13 @@ function toast(msg, ms = 3200) {
 
 // 七个手势：四个切换形态，食指画星光，点赞抽照片，比六放烟花
 const MODE_OF_GESTURE = { fist: 'tree', open: 'scatter', victory: 'heart', ok: 'globe' };
-const STAGE_OPEN = { dust: ['fist', 'point'], dark: ['point'], lighting: ['point'] }; // 开场时能用的手势
+const STAGE_OPEN = { dust: ['fist', 'point'], charge: ['open', 'point'], dark: ['point'], lighting: ['point'] }; // 开场时能用的手势
 function updateChips() {
   document.querySelectorAll('.chip').forEach((el) => {
     const g = el.dataset.g, open = STAGE_OPEN[stage];
     el.classList.toggle('is-mode', stage === 'lit' && (MODE_OF_GESTURE[g] === mode || (g === 'thumb' && !!focused)));
     el.classList.toggle('is-locked', !!open && !open.includes(g));
-    el.classList.toggle('is-next', stage === 'dust' && g === 'fist');
+    el.classList.toggle('is-next', (stage === 'dust' && g === 'fist') || (stage === 'charge' && g === 'open'));
     el.classList.toggle('is-live', inputMode === 'camera' && hand.gesture === g);
   });
 }
@@ -1767,7 +1831,7 @@ function endPointer(e) {
   pointer.down = false;
   canvas.classList.remove('dragging');
   if (pointer.moved < 6) {
-    if (stage === 'dust') { formTree(); return; }
+    if (stage === 'dust') { startCharge(); return; }
     if (stage !== 'lit') return;
     const r = canvas.getBoundingClientRect();
     raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
@@ -1811,7 +1875,7 @@ addEventListener('keydown', (e) => {
   else if (k === 'r') restartOpening();
   else if (k === ' ') {
     e.preventDefault();
-    if (stage === 'dust') formTree();
+    if (stage === 'dust') startCharge();
     else if (stage === 'lit') { releaseCard(); requestMode(mode === 'tree' ? 'scatter' : 'tree'); }
   }
   else if (k === 'Escape') { releaseCard(); $('#panel').hidden = true; $('#btnSettings').setAttribute('aria-expanded', 'false'); }
@@ -1957,6 +2021,14 @@ function frame(now) {
   const t = now / 1000;
 
   pumpHands(now);
+  // 蓄力：越蓄越亮、越震；用鼠标时 1.6 秒自动炸开，用手势时等张开手掌（最多 8 秒）
+  if (stage === 'charge') {
+    chargeLevel = clamp((t - chargeT0) / 1.4, 0, 1);
+    shakeAmp = Math.max(shakeAmp, 0.04 + 0.12 * chargeLevel);
+    if (t > nextChargeRing) { rings.spawn(tmpV.set(0, ORB_Y, 0), '#ffd98a', 2.2 + 2 * chargeLevel, 0.8); nextChargeRing = t + 0.5 - 0.2 * chargeLevel; }
+    if (t - chargeT0 > (inputMode === 'camera' ? 8 : 1.6)) releaseCharge();
+  }
+  orbW = damp(orbW, mode === 'orb' ? 1 : 0, mode === 'orb' ? 3 : 6, dt);
   // 树聚好 1.4 秒后自动点灯
   if (stage === 'dark' && t - darkSince > 1.4) startLighting();
 
@@ -1999,8 +2071,8 @@ function frame(now) {
   if (pointer.inside && inputMode === 'mouse') { parX = (pointer.x - 0.5) * 0.8; parY = (0.5 - pointer.y) * 0.6; }
   if (mode === 'dust') { parX += Math.sin(t * 0.13) * 0.8; parY += Math.sin(t * 0.09) * 0.4; }
   camX = damp(camX, parX, 2, dt); camY = damp(camY, parY, 2, dt);
-  cineLookY = damp(cineLookY, stage === 'lighting' ? -4.2 + 6 * clamp(litLevel, 0, 1) : -0.4, 2.4, dt);
-  cineDolly = damp(cineDolly, stage === 'lighting' ? -3.2 : stage === 'dark' ? -1.2 : 0, 1.1, dt);
+  cineLookY = damp(cineLookY, stage === 'lighting' ? -4.2 + 6 * clamp(litLevel, 0, 1) : stage === 'charge' ? ORB_Y : -0.4, 2.4, dt);
+  cineDolly = damp(cineDolly, stage === 'lighting' ? -3.2 : stage === 'dark' ? -1.2 : stage === 'charge' ? -3.5 * chargeLevel : 0, 1.1, dt);
   const shk = reduceMotion ? 0 : shakeAmp;
   const shX = shk * (Math.sin(t * 61) * 0.6 + Math.sin(t * 23.7) * 0.4), shY = shk * (Math.sin(t * 53.3) * 0.6 + Math.sin(t * 31.1) * 0.4);
   camera.position.set(camX + shX, 0.5 + camY + shY, baseZ() + zoomWheel + cineDolly);
@@ -2009,7 +2081,7 @@ function frame(now) {
 
   // ---- 拨动粒子 & 星光 ----
   let repelTarget = 0;
-  if (handOn && hand.gesture === 'open') { screenToWorld(hand.sx, hand.sy, handWorld); repelTarget = 1; }
+  if (handOn && hand.gesture === 'open' && stage === 'lit') { screenToWorld(hand.sx, hand.sy, handWorld); repelTarget = 1; } // 开场张手放树时不推开粒子
   else if (!handOn && pointer.inside && !pointer.down && now - pointer.lastMove < 400) { screenToWorld(pointer.x, pointer.y, handWorld); repelTarget = 0.55; }
   if (mode === 'globe') repelTarget = 0;
   repelStrength = damp(repelStrength, repelTarget, 6, dt);
@@ -2058,6 +2130,7 @@ function frame(now) {
   const hb = mode === 'heart' ? heartBeat(t) : 1;
   const gLx = gC.x * cosT - gC.z * sinT, gLz = gC.x * sinT + gC.z * cosT, gCy = gC.y;
   const gS = (gR * 1.15) / 11.6, gCos = Math.cos(gSpin), gSin = Math.sin(gSpin);
+  let ax0 = 0, az0 = 0;
   for (let i = 0; i < COUNT; i++) {
     const i3 = i * 3;
     let tx, ty, tz;
@@ -2069,6 +2142,11 @@ function frame(now) {
     } else if (mode === 'heart') {
       const X = tHeart[i3] * hb, Z = tHeart[i3 + 2];
       tx = X * cosT - Z * sinT; ty = (tHeart[i3 + 1] - HEART_CY) * hb + HEART_CY; tz = X * sinT + Z * cosT;
+    } else if (mode === 'orb') { // 蓄力的能量球：粒子绕着球心转，越蓄转得越快
+      const sd = seeds[i], a = sA[i] + t * (1.5 + sd * 2) * (1 + 1.5 * chargeLevel), el = ((sd * 7.13) % 1) * 2 - 1;
+      const r = ORB_R * (0.3 + 0.7 * Math.cbrt((sd * 3.17) % 1)) * (1 + 0.06 * Math.sin(t * 9 + sd * 20) * chargeLevel);
+      const rr = Math.sqrt(1 - el * el) * r;
+      tx = Math.cos(a) * rr; ty = ORB_Y + el * r; tz = Math.sin(a) * rr;
     } else { // 水晶球
       const gp = gPart[i];
       if (gp === 1) { // 玻璃壳
@@ -2092,8 +2170,14 @@ function frame(now) {
     let vx = vel[i3], vy = vel[i3 + 1], vz = vel[i3 + 2];
     let k = kSpring[i], c = kDamp[i], sf = 1;
     if (mode === 'dust') { k *= 0.22; c *= 0.5; }
+    if (mode === 'orb') { // 旋涡着吸进去
+      k *= 0.7;
+      const rr = Math.hypot(px, pz) + 0.6;
+      ax0 = (-pz / rr) * 7; az0 = (px / rr) * 7;
+    }
     if (stagger) { sf = clamp((age - delayArr[i] * span) / 0.5, 0.02, 1); k *= sf; c = Math.max(0.5, c * Math.sqrt(sf)); }
-    let ax = (tx - px) * k - vx * c, ay = (ty - py) * k - vy * c, az = (tz - pz) * k - vz * c;
+    let ax = (tx - px) * k - vx * c + ax0, ay = (ty - py) * k - vy * c, az = (tz - pz) * k - vz * c + az0;
+    ax0 = 0; az0 = 0;
     if (vortex) {
       const rr = Math.hypot(px, pz) + 0.6, vv = vortex * (1 - 0.8 * sf);
       ax += (-pz / rr) * vv; az += (px / rr) * vv; ay += vv * 0.08;
@@ -2120,6 +2204,7 @@ function frame(now) {
   U.uTime.value = t; U.uDim.value = dimV;
   U.uLit.value = litLevel; U.uDust.value = dustW; U.uTreeW.value = treeW;
   U.uGlobe.value = globeW; U.uHeart.value = heartW; U.uFlash.value = flash;
+  U.uOrb.value = orbW * (0.55 + 0.45 * chargeLevel);
   U.uGlobeC.value.set(gLx, gCy, gLz);
   bloom.strength = Math.max(0.2, (REC ? 0.62 : 0.8) - 0.2 * globeW + bloomPulse); // 录屏时泛光收一点，画面更通透
   // 树顶星：点亮后有光晕和慢慢转的光芒，刚点亮那一下最亮
