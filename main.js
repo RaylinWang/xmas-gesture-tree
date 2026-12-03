@@ -1539,7 +1539,7 @@ const camCanvas = $('#camCanvas');
 const camCtx = camCanvas.getContext('2d');
 const camStatus = $('#camStatus');
 const cursorEl = $('#cursor');
-const hand = { present: false, missing: 99, gesture: 'none', x: 0.5, y: 0.5, tipX: 0.5, tipY: 0.5, sx: 0.5, sy: 0.5 };
+const hand = { present: false, gesture: 'none', x: 0.5, y: 0.5, tipX: 0.5, tipY: 0.5, sx: 0.5, sy: 0.5 };
 let handsApi = null, handsBusy = false, camState = 'off';
 let VA = 4 / 3;
 
@@ -1554,37 +1554,56 @@ function ldist(a, b) {
 }
 // 最近一帧的识别细节，按 F 能看到，方便调
 const raw = { g: 'none', ext: [false, false, false, false], okD: 0, thumbOut: 0, thumbUp: 0 };
+// 手指直还是弯，带一点“回差”：弯着的手指，指尖离手腕要超过中间指节的 1.1 倍才算伸直；
+// 已经伸直的，要掉到 1.04 倍以下才算弯。手指半弯、画面抖一下时，结果不会来回跳
+const EXT_ON = 1.1, EXT_OFF = 1.04;
+let extPrev = [false, false, false, false];
 function classify(lm) {
   const palm = ldist(lm[0], lm[9]) || 1e-3;
   // 四根手指是否伸直：指尖离手腕比中间指节离手腕远
-  const ext = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pip]) => ldist(lm[0], lm[tip]) > ldist(lm[0], lm[pip]) * 1.08);
+  const ext = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([tip, pip], i) =>
+    ldist(lm[0], lm[tip]) > ldist(lm[0], lm[pip]) * (extPrev[i] ? EXT_OFF : EXT_ON));
+  extPrev = ext;
   const nExt = ext.filter(Boolean).length;
   const okD = ldist(lm[4], lm[8]) / palm;            // 拇指尖到食指尖：比 OK 时碰在一起
   const thumbOut = ldist(lm[4], lm[5]) / palm;       // 拇指尖离食指根多远：点赞时拇指伸得远
   const thumbUp = (lm[5].y - lm[4].y) / palm;        // 拇指尖比食指根高多少：点赞时拇指朝上
+  // 正在比着的手势，判定放宽一些，免得比着比着被抖掉
+  const held = hand.gesture;
+  const okMax = held === 'ok' ? 0.45 : 0.35;
+  const thumbOutMin = held === 'thumb' ? 0.65 : 0.8, thumbUpMin = held === 'thumb' ? 0.2 : 0.35;
+  const sixOutMin = held === 'six' ? 0.45 : 0.55;
   let g;
-  if (okD < 0.35 && ext[1] && (ext[2] || ext[3])) g = 'ok';
+  if (okD < okMax && ext[1] && (ext[2] || ext[3])) g = 'ok';
   else if (nExt === 4) g = 'open';
-  else if (nExt === 0) g = thumbOut > 0.8 && thumbUp > 0.35 && ldist(lm[0], lm[4]) > ldist(lm[0], lm[3]) ? 'thumb' : 'fist';
+  else if (nExt === 0) g = thumbOut > thumbOutMin && thumbUp > thumbUpMin && ldist(lm[0], lm[4]) > ldist(lm[0], lm[3]) ? 'thumb' : 'fist';
   else if (ext[0] && ext[1] && !ext[2] && !ext[3]) g = 'victory';
   else if (ext[0] && !ext[1] && !(ext[2] && ext[3])) g = 'point';
-  else if (ext[3] && !ext[0] && !ext[1] && !ext[2] && thumbOut > 0.55) g = 'six';
+  else if (ext[3] && !ext[0] && !ext[1] && !ext[2] && thumbOut > sixOutMin) g = 'six';
   else g = 'unknown';
   Object.assign(raw, { g, ext, okD, thumbOut, thumbUp });
   return g;
 }
 
-// 同一个手势要连续出现几帧才算数；食指、点赞放下后 3 帧就松开
-let cand = 'none', candCount = 0, releaseCount = 0;
-function feedGesture(g) {
-  if (g === cand) candCount++; else { cand = g; candCount = 1; }
+// 换手势：新手势要出现够几帧才算数，防误判；中间夹着认不出的帧（unknown）不清零。
+// 正在做的手势很“粘”：认不出的帧、别的手势一闪而过，都打断不了它。
+// 食指、点赞、比六是比着才有效的手势，放下超过 0.35 秒才松开
+const NEED_FRAMES = { point: 3, thumb: 4, six: 4 }; // 其他手势 5 帧
+const HOLD_RELEASE_MS = 350;
+let cand = 'none', candCount = 0, offSince = 0;
+function resetGestureState() {
+  cand = 'none'; candCount = 0; offSince = 0;
+  extPrev = [false, false, false, false];
+}
+function feedGesture(g, now) {
   const cur = hand.gesture;
-  if ((cur === 'point' || cur === 'thumb' || cur === 'six') && g !== cur) {
-    releaseCount++;
-    if (releaseCount >= 3) { releaseCount = 0; commitGesture('idle'); }
-  } else releaseCount = 0;
-  const need = g === 'point' ? 3 : g === 'thumb' || g === 'six' ? 4 : g === 'unknown' ? Infinity : 5;
-  if (candCount >= need && hand.gesture !== g) commitGesture(g);
+  if (g === cur) { cand = g; candCount = 0; offSince = 0; return; }
+  if (!offSince) offSince = now;
+  if (g !== 'unknown') {
+    if (g === cand) candCount++; else { cand = g; candCount = 1; }
+    if (candCount >= (NEED_FRAMES[g] || 5)) { offSince = 0; commitGesture(g); return; }
+  }
+  if ((cur === 'point' || cur === 'thumb' || cur === 'six') && now - offSince > HOLD_RELEASE_MS) { offSince = 0; commitGesture('idle'); }
 }
 function commitGesture(g) {
   const prev = hand.gesture;
@@ -1633,20 +1652,33 @@ function burstGlobe() {
   sound.play('shatter');
 }
 
+// 手短暂没认到（挥得快有拖影、手侧过去、碰到画面边缘）时，0.7 秒内都当手还在，手势保持不变；
+// 超过 0.7 秒才算手离开。按 F 能看到补上了几次、手离开了几次
+const HAND_GRACE_MS = 700;
+const track = { lostAt: 0, bridged: 0, left: 0, n: 0, t0: 0, rate: 0 };
 function onHandResults(res) {
+  const now = performance.now();
+  if (!track.t0) track.t0 = now;
+  track.n++; // 每秒识别了几帧
+  if (now - track.t0 >= 1000) { track.rate = (track.n * 1000) / (now - track.t0); track.n = 0; track.t0 = now; }
   const lm = res.multiHandLandmarks && res.multiHandLandmarks[0];
   drawPreview(lm ? [lm] : null);
   if (!lm) {
-    hand.missing++;
-    if (hand.missing === 10) { hand.present = false; cand = 'none'; candCount = 0; raw.g = 'none'; commitGesture('none'); }
+    if (!hand.present) return;
+    if (!track.lostAt) track.lostAt = now;
+    if (now - track.lostAt > HAND_GRACE_MS) {
+      hand.present = false; track.lostAt = 0; track.left++;
+      resetGestureState(); raw.g = 'none'; commitGesture('none');
+    }
     return;
   }
-  hand.missing = 0; hand.present = true;
+  if (track.lostAt) { track.lostAt = 0; track.bridged++; }
+  hand.present = true;
   let px = 0, py = 0;
   for (const k of PALM_IDX) { px += lm[k].x; py += lm[k].y; }
   hand.x = mapX(px / 5); hand.y = mapY(py / 5);
   hand.tipX = mapX(lm[8].x); hand.tipY = mapY(lm[8].y);
-  feedGesture(classify(lm));
+  feedGesture(classify(lm), now);
 }
 
 async function startCamera() {
@@ -1703,7 +1735,7 @@ async function createHands() {
   handsApi = null; handsBusy = false; handFails = 0;
   if (old) Promise.resolve().then(() => old.close()).catch(() => {});
   const h = new window.Hands({ locateFile: (f) => MP_BASE + f });
-  h.setOptions({ maxNumHands: 1, modelComplexity: isSmall ? 0 : 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+  h.setOptions({ maxNumHands: 1, modelComplexity: isSmall ? 0 : 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.35 });
   h.onResults((res) => { if (gen === handsGen) onHandResults(res); });
   await h.initialize();
   if (gen !== handsGen) { Promise.resolve().then(() => h.close()).catch(() => {}); return; }
@@ -1717,8 +1749,8 @@ async function restartHands(reason) {
   camState = 'restarting';
   noteProblem(reason);
   handRestartTotal++;
-  cand = 'none'; candCount = 0; releaseCount = 0;
-  hand.present = false; hand.missing = 99;
+  resetGestureState();
+  hand.present = false; track.lostAt = 0;
   commitGesture('none');
   drawPreview(null);
   camStatus.textContent = '手势识别重启中…';
@@ -1787,12 +1819,13 @@ function watchFrameRate(now, interval) {
   } else slowSince = 0;
   if (!statsEl.hidden) {
     const fr = REC && sceneBox().frame;
-    statsEl.textContent = `${Math.round(1000 / frameMs)} 帧/秒 · 识别 ${handMs ? handMs.toFixed(0) + ' 毫秒' : '未开启'} · 清晰度 ${pixelRatio}x`
+    statsEl.textContent = `${Math.round(1000 / frameMs)} 帧/秒 · 识别 ${handMs ? handMs.toFixed(0) + ' 毫秒、每秒 ' + track.rate.toFixed(0) + ' 次' : '未开启'} · 清晰度 ${pixelRatio}x`
       + (fr ? ` · 录屏画面 ${Math.round(fr.w * devicePixelRatio)}×${Math.round(fr.h * devicePixelRatio)} 像素 · 摄像头 ${video.videoWidth}×${video.videoHeight}` : '')
       + (handRestartTotal ? ` · 识别重启 ${handRestartTotal} 次` : '')
+      + (inputMode === 'camera' ? ` · 短暂跟丢已补上 ${track.bridged} 次 · 手离开 ${track.left} 次` : '')
       + `\n最近问题：${lastProblem || '没有'}`
       + (inputMode === 'camera' ? `\n这一帧：${GESTURE_NAME[raw.g] || raw.g} · 食中无小 ${raw.ext.map((b) => (b ? '直' : '弯')).join('')}`
-        + ` · 拇指尖到食指尖 ${raw.okD.toFixed(2)}（OK 要小于 0.35） · 拇指伸出 ${raw.thumbOut.toFixed(2)}（点赞要大于 0.8） · 拇指朝上 ${raw.thumbUp.toFixed(2)}（点赞要大于 0.35，比六要大于 0.55）` : '');
+        + ` · 拇指尖到食指尖 ${raw.okD.toFixed(2)}（OK 要小于 0.35） · 拇指伸出 ${raw.thumbOut.toFixed(2)}（点赞要大于 0.8，比六要大于 0.55） · 拇指朝上 ${raw.thumbUp.toFixed(2)}（点赞要大于 0.35）` : '');
   }
 }
 
