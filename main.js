@@ -37,24 +37,15 @@ const saveSettings = () => { try { localStorage.setItem(SETTINGS_KEY, JSON.strin
 /* =========================================================
    渲染器与场景
    ========================================================= */
-// 录屏模式（网址加 ?rec）：铺满整个窗口，窗口是什么比例，录出来就是什么比例；不显示文字和按钮。
-// 竖屏或接近方形：上面摄像头、下面圣诞树；横屏：左边摄像头、右边圣诞树
+// 录屏模式（网址加 ?rec）：窗口中间一个 9:16 画面，上面约 3 成是摄像头，下面是圣诞树，不显示文字和按钮
 const REC = document.documentElement.classList.contains('rec');
-// 3D 画面放在哪、多大：平时铺满窗口；录屏模式是摄像头旁边剩下的那部分
+const REC_CAM = 0.32; // 摄像头占 9:16 画面高度的比例
+// 3D 画面放在哪、多大：平时铺满窗口；录屏模式是 9:16 画面的下面那部分
 function sceneBox() {
-  const W = innerWidth, H = innerHeight;
-  if (!REC) return { x: 0, y: 0, w: W, h: H };
-  const frame = { x: 0, y: 0, w: W, h: H };
-  if (W / H >= 1.2) {
-    // 横屏：摄像头按 16:9 占满高度，宽度限制在窗口的 35%–50%
-    const camW = Math.round(clamp(H * 16 / 9, W * 0.35, W * 0.5));
-    frame.cam = { x: 0, y: 0, w: camW, h: H };
-    return { x: camW, y: 0, w: W - camW, h: H, frame };
-  }
-  // 竖屏：摄像头按 16:9 占满宽度，高度限制在窗口的 25%–38%（9:16 时约 32%）
-  const camH = Math.round(clamp(W * 9 / 16, H * 0.25, H * 0.38));
-  frame.cam = { x: 0, y: 0, w: W, h: camH };
-  return { x: 0, y: camH, w: W, h: H - camH, frame };
+  if (!REC) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
+  const fh = Math.min(innerHeight, innerWidth * 16 / 9), fw = fh * 9 / 16;
+  const fx = (innerWidth - fw) / 2, fy = (innerHeight - fh) / 2, camH = Math.round(fh * REC_CAM);
+  return { x: fx, y: fy + camH, w: fw, h: fh - camH, frame: { x: fx, y: fy, w: fw, h: fh, camH } };
 }
 
 const canvas = $('#scene');
@@ -1673,7 +1664,7 @@ async function startCamera() {
   camStatus.textContent = '正在打开摄像头…';
   let stream;
   try {
-    const size = REC ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 640 }, height: { ideal: 480 } }; // 录屏时要 1080p，摄像头区域按 16:9 铺开
+    const size = REC ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 640 }, height: { ideal: 480 } }; // 录屏时要 1080p，16:9 正好铺满上方
     stream = await navigator.mediaDevices.getUserMedia({ video: { ...size, facingMode: 'user' }, audio: false });
   } catch (e) {
     const msg = e && e.name === 'NotAllowedError'
@@ -2005,8 +1996,8 @@ function resize() {
   if (!w || !h) return; // 窗口还没布局好时跳过，避免零尺寸画布
   if (REC) {
     canvas.style.left = box.x + 'px'; canvas.style.top = box.y + 'px';
-    const c = box.frame.cam;
-    Object.assign($('#cam').style, { left: c.x + 'px', top: c.y + 'px', width: c.w + 'px', height: c.h + 'px' });
+    const f = box.frame;
+    Object.assign($('#cam').style, { left: f.x + 'px', top: f.y + 'px', width: f.w + 'px', height: f.camH + 'px' });
   }
   renderer.setSize(w, h);
   composer.setSize(w, h);
