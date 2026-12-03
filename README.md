@@ -3,7 +3,7 @@
 对着摄像头做手势，控制一棵霓虹光绘风格的 3D 粒子圣诞树。这是一个纯前端网页，打开就能玩，不用安装任何东西。
 
 - 在线体验：https://xmas-gesture-tree.github.io/
-- 录 9:16 竖屏视频：https://xmas-gesture-tree.github.io/?rec
+- 录屏模式：https://xmas-gesture-tree.github.io/?rec （画面比例跟随浏览器窗口，竖屏横屏都行）
 
 推荐用电脑上的 Chrome 打开，第一次会请求摄像头权限。
 
@@ -32,7 +32,7 @@
 - 7 个单手手势，开场有蓄力和点灯动画
 - 可以把自己的照片挂到树上（最多 14 张），也可以直接把图片拖进页面
 - 烟花和音效全部由代码实时生成，没有背景音乐
-- 录屏模式（网址加 `?rec`）：窗口中间一个 9:16 画面，上面是摄像头，下面是圣诞树，不显示任何文字和按钮
+- 录屏模式（网址加 `?rec`）：整个窗口就是录屏画面，比例跟随窗口。竖屏时上面是摄像头、下面是圣诞树，横屏时左边摄像头、右边圣诞树，不显示任何文字和按钮
 - 电脑性能不够时自动降低清晰度，保持流畅
 
 ## 隐私
@@ -83,7 +83,7 @@
 
 Control a neon particle Christmas tree with hand gestures through your webcam. Everything runs in the browser; the camera image and your photos never leave your computer.
 
-- Live demo: https://xmas-gesture-tree.github.io/ (add `?rec` for a 9:16 recording layout)
+- Live demo: https://xmas-gesture-tree.github.io/ (add `?rec` for a recording layout that follows the window shape: camera above the tree in portrait, beside it in landscape)
 - Gestures: fist (charge, then tree), open palm (release, then scatter), index finger (sparkle trail), victory (heart), OK (snow globe), thumbs up (pick a photo), "six" / shaka (fireworks). Keys 1–6 do the same without a camera.
 - Run locally: serve the folder with `python3 -m http.server 8765` and open http://localhost:8765 in Chrome. Opening `index.html` directly will not work because browsers block the camera on `file://`.
 - Two files, no build step: `index.html` and `main.js`. Built with three.js 0.160 and MediaPipe Hands 0.4.

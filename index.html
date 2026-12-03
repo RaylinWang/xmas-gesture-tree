@@ -49,7 +49,7 @@
   }
   #scene.dragging { cursor: grabbing; }
 
-  /* ---------- 录屏模式（?rec）：9:16 画面，上面摄像头、下面圣诞树，不显示文字和按钮 ---------- */
+  /* ---------- 录屏模式（?rec）：铺满窗口，竖屏上面摄像头、下面圣诞树，横屏左右分，不显示文字和按钮 ---------- */
   html.rec body { background: #000; }
   html.rec #scene { inset: auto; }
   html.rec .brand, html.rec .tools, html.rec .rail, html.rec .stage-hint, html.rec .banner, html.rec .toast,
@@ -500,6 +500,6 @@
 </div>
 
 <input id="fileInput" type="file" accept="image/*" multiple hidden>
-<script type="module" src="./main.js?v=33"></script>
+<script type="module" src="./main.js?v=34"></script>
 </body>
 </html>
